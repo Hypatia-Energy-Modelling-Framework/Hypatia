@@ -3,6 +3,10 @@ Release History
 
 Unreleased
 ----------
+* **Repository**: the SESAM line, developed in ``SESAM-Polimi/Hypatia-polimi`` since 2023, is
+  merged into ``main`` of ``Hypatia-Energy-Modelling-Framework/Hypatia`` with its full history and
+  becomes the base of version 0.3. Links, badges and install instructions point to the shared
+  repository.
 * **Run scripts**: every optional constraint is listed in the settings of ``run_planning.py`` and
   ``run_operation.py``, commented out with a one-line description, so a user sees what can be
   switched on. A test checks that the scripts list exactly the options Hypatia has.

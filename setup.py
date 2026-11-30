@@ -8,7 +8,7 @@ setup(
         "An Operation and Planning Energy System Modelling Framework in Python"
     ),
     long_description=open("README.rst").read(),
-    url="https://github.com/SESAM-Polimi/hypatia",
+    url="https://github.com/Hypatia-Energy-Modelling-Framework/Hypatia",
     author="Negar Namazifard",
     author_email="negarnamazifard@gmail.com",
     version="0.1.1",

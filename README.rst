@@ -1,5 +1,5 @@
-.. image:: https://github.com/SESAM-Polimi/Hypatia-polimi/actions/workflows/tests.yml/badge.svg
-   :target: https://github.com/SESAM-Polimi/Hypatia-polimi/actions/workflows/tests.yml
+.. image:: https://github.com/Hypatia-Energy-Modelling-Framework/Hypatia/actions/workflows/tests.yml/badge.svg
+   :target: https://github.com/Hypatia-Energy-Modelling-Framework/Hypatia/actions/workflows/tests.yml
    :alt: Tests
 
 .. image:: https://img.shields.io/badge/License-Apache_2.0-blue.svg
@@ -53,8 +53,8 @@ Hypatia needs Python 3.10 or later and is tested with Python 3.11.
 
    conda create -n hypatia python=3.11
    conda activate hypatia
-   git clone https://github.com/SESAM-Polimi/Hypatia-polimi.git
-   cd Hypatia-polimi
+   git clone https://github.com/Hypatia-Energy-Modelling-Framework/Hypatia.git
+   cd Hypatia
    pip install -e .
 
 This installs CVXPY with HiGHS, an open-source solver for linear and
@@ -117,10 +117,10 @@ Credits
 
 Hypatia was created at Politecnico di Milano by Negar Namazifard and Mohammad
 Amin Tahavori, under the scientific coordination of Emanuela Colombo, with
-the contribution of EnergyVille (KU Leuven, VITO, imec and UHasselt). The
-original repository is `SESAM-Polimi/hypatia
-<https://github.com/SESAM-Polimi/hypatia>`_. The documentation lists the
-contributors to this version.
+the contribution of EnergyVille (KU Leuven, VITO, imec and UHasselt). From
+version 0.3 the repository also carries the line developed at SESAM in
+`SESAM-Polimi/Hypatia-polimi <https://github.com/SESAM-Polimi/Hypatia-polimi>`_
+(now archived). The documentation lists the contributors.
 
 Licence
 -------

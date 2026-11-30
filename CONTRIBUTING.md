@@ -19,8 +19,8 @@ A problem shown on one of the example models is solved much faster.
 ## Setting up
 
 ```bash
-git clone https://github.com/SESAM-Polimi/Hypatia-polimi.git
-cd Hypatia-polimi
+git clone https://github.com/Hypatia-Energy-Modelling-Framework/Hypatia.git
+cd Hypatia
 conda create -n hypatia-dev python=3.11
 conda activate hypatia-dev
 pip install -r ci/requirements.txt
