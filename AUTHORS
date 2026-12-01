@@ -1,0 +1,45 @@
+# Authors
+
+Hypatia is an open-source framework for the operation and planning of energy
+systems. It was created at Politecnico di Milano by Negar Namazifard and
+Mohammad Amin Tahavori, under the scientific coordination of Emanuela Colombo.
+EnergyVille (KU Leuven, VITO, imec and UHasselt) joined its development later.
+
+Two research groups develop Hypatia today and maintain this repository
+together: VITO-EnergyVille, where the original authors continue to develop
+and extend the framework (version 0.2), and the SESAM group of Politecnico di
+Milano, whose line, developed from the 2022 restructuring to 2026, was merged
+into `main` with its full history (version 0.3). The author order in
+`CITATION.cff` and `.zenodo.json` follows this file.
+
+## Original authors, development at VITO-EnergyVille
+
+- Negar Namazifard, VITO-EnergyVille and KU Leuven
+- Mohammad Amin Tahavori, VITO
+
+## SESAM line (2023–2026)
+
+- Khaled Gad, Politecnico di Milano: multi-objective and least-emission runs,
+  CO2 capture, storage, code development and maintenance
+- Nicolò Stevanato, Politecnico di Milano: maintenance, tests and documentation
+- Luigi Malco Rossi, Politecnico di Milano: modular unit commitment
+- Tommaso Zacconi, Politecnico di Milano: storage (depth of discharge, cyclic
+  boundary) and emission constraints
+- Francesco Cruz Torres, Politecnico di Milano: code development
+
+## 2022 restructuring
+
+The constraints were reorganised as one class each in the
+`feature/past_developments_polimi` branch:
+
+- Amedeo Felice Alberio, Politecnico di Milano
+- Gianluca Pellecchia, Politecnico di Milano
+
+## Scientific coordination
+
+- Emanuela Colombo, Politecnico di Milano
+- Matteo Vincenzo Rocco, Politecnico di Milano (also coordinated the 2022
+  restructuring)
+
+The full list of contributions is in the history of the repository and in
+`CHANGELOG.rst`.

@@ -1,0 +1,56 @@
+# Citation metadata for Hypatia.
+#
+# Author order follows AUTHORS: the original authors (development at VITO-EnergyVille) first, then the
+# contributors to the SESAM line, then the 2022 restructuring, then scientific coordination.
+cff-version: 1.2.0
+message: "If you use Hypatia, please cite it as below."
+title: "Hypatia: an operation and planning energy system modelling framework"
+type: software
+authors:
+  # Original authors; development at VITO-EnergyVille.
+  - family-names: Namazifard
+    given-names: Negar
+    affiliation: "VITO-EnergyVille, KU Leuven"
+  - family-names: Tahavori
+    given-names: Mohammad Amin
+    affiliation: "VITO"
+  # SESAM line (2023-2026).
+  - family-names: Gad
+    given-names: Khaled
+    affiliation: "Politecnico di Milano"
+  - family-names: Stevanato
+    given-names: Nicolò
+    affiliation: "Politecnico di Milano"
+    orcid: "https://orcid.org/0000-0002-3419-0389"
+  - family-names: Malco Rossi
+    given-names: Luigi
+    affiliation: "Politecnico di Milano"
+  - family-names: Zacconi
+    given-names: Tommaso
+    affiliation: "Politecnico di Milano"
+  - family-names: Cruz Torres
+    given-names: Francesco
+    affiliation: "Politecnico di Milano"
+  # 2022 restructuring.
+  - family-names: Alberio
+    given-names: Amedeo Felice
+    affiliation: "Politecnico di Milano"
+  - family-names: Pellecchia
+    given-names: Gianluca
+    affiliation: "Politecnico di Milano"
+  # Scientific coordination.
+  - family-names: Colombo
+    given-names: Emanuela
+    affiliation: "Politecnico di Milano"
+    orcid: "https://orcid.org/0000-0002-9747-5699"
+  - family-names: Rocco
+    given-names: Matteo Vincenzo
+    affiliation: "Politecnico di Milano"
+doi: 10.5281/zenodo.6060129
+repository-code: "https://github.com/Hypatia-Energy-Modelling-Framework/Hypatia"
+license: Apache-2.0
+keywords:
+  - energy system modelling
+  - optimisation
+  - capacity expansion planning
+  - CVXPY
