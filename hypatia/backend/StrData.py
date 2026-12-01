@@ -30,8 +30,6 @@ from hypatia.utility.constants import (
     technology_categories,
     carrier_types,
 )
-from hypatia.utility.constants import (list_connection_operation, list_connection_planning,
- take_regional_sheets, take_trade_ids, take_ids, take_global_ids)
 
 MODES = ["Planning", "Operation"]
 
@@ -358,12 +356,40 @@ class ReadSets:
                         )
                     ]["Technology"],
                 },
+                "Max_production_share_global": {
+                    "value": 1,
+                    "index": pd.Index(self.main_years, name="Years"),
+                    "columns": self.glob_mapping["Technologies_glob"].loc[
+                        (
+                            self.glob_mapping["Technologies_glob"]["Tech_category"]
+                            != "Demand"
+                        )
+                        & (
+                            self.glob_mapping["Technologies_glob"]["Tech_category"]
+                            != "Storage"
+                        )
+                    ]["Technology"],
+                },
+                "Min_production_share_global": {
+                    "value": 0,
+                    "index": pd.Index(self.main_years, name="Years"),
+                    "columns": self.glob_mapping["Technologies_glob"].loc[
+                        (
+                            self.glob_mapping["Technologies_glob"]["Tech_category"]
+                            != "Demand"
+                        )
+                        & (
+                            self.glob_mapping["Technologies_glob"]["Tech_category"]
+                            != "Storage"
+                        )
+                    ]["Technology"],
+                },
                 "Glob_emission_cap_annual": {
                     "value": 1e30,
                     "index": pd.Index(self.main_years, name="Years"),
                     "columns": ["Global Emission Cap"],
-                },
-            }
+                }
+            },
 
             connections_operation_sorted = sorted(self.connection_sheet_ids.items(), key=lambda pair: list_connection_operation.index(pair[0]))
             self.connection_sheet_ids_sorted = dict(connections_operation_sorted)
@@ -558,26 +584,49 @@ class ReadSets:
 
             # Creates the columns of the technology-specific parameter files
             # based on the technology categories and the technologies within each
-            # caregory
-            indexer_reg[reg] = create_technology_columns(
-                self.Technologies[reg],
-                ignored_tech_categories=["Demand"],
+            # category
+            dict_ = self.Technologies[reg]
+            level1 = []
+            level2 = []
+            for key, values in dict_.items():
+                if key != "Demand":
+                    for value in values:
+                        level1.append(key)
+                        level2.append(value)
+
+            indexer_reg[reg] = pd.MultiIndex.from_arrays(
+                [level1, level2], names=["Tech_category", "Technology"]
             )
 
-            indexer_reg_drop1[reg] = create_technology_columns(
-                self.Technologies[reg],
-                ignored_tech_categories=["Demand", "Storage"],
-            )
+            if "Storage" in self.Technologies[reg].keys():
 
-            indexer_reg_drop2[reg] = create_technology_columns(
-                self.Technologies[reg],
-                ignored_tech_categories=["Demand", "Storage", "Transmission"],
-            )
+                indexer_reg_drop1[reg] = indexer_reg[reg].drop("Storage", level=0)
 
-            add_indexer[reg] = create_technology_columns(
-                self.Technologies[reg],
-                ignored_tech_categories=["Demand"],
-                additional_level=("Taxes or Subsidies", ["Tax", "Sub"])
+            else:
+
+                indexer_reg_drop1[reg] = indexer_reg[reg]
+
+            if "Transmission" in self.Technologies[reg].keys():
+
+                indexer_reg_drop2[reg] = indexer_reg_drop1[reg].drop(
+                    "Transmission", level=0
+                )
+
+            else:
+
+                indexer_reg_drop2[reg] = indexer_reg_drop1[reg]
+
+            level1_ = level1 * 2
+            level2_ = level2 * 2
+            tax = []
+            sub = []
+            for tech in level2:
+                tax.append("Tax")
+                sub.append("Sub")
+            taxsub = tax + sub
+            add_indexer[reg] = pd.MultiIndex.from_arrays(
+                [taxsub, level1_, level2_],
+                names=["Taxes or Subsidies", "Tech_category", "Technology"],
             )
 
             self.regional_sheets_ids[reg] = {
@@ -606,6 +655,17 @@ class ReadSets:
                     "index": pd.Index(self.main_years, name="Years"),
                     "columns": indexer_reg_drop2[reg],
                 },
+                "Max_production_share": {
+                    "value": 1,
+                    "index": pd.Index(self.main_years, name="Years"),
+                    "columns": indexer_reg_drop2[reg],
+                },
+                "Min_production_share": {
+                    "value": 0,
+                    "index": pd.Index(self.main_years, name="Years"),
+                    "columns": indexer_reg_drop2[reg],
+                },
+
                 "Capacity_factor_tech": {
                     "value": 1,
                     "index": pd.Index(self.main_years, name="Years"),

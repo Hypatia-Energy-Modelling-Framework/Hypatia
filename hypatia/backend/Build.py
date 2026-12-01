@@ -4,55 +4,112 @@ This module contains the core of the optimization model, containing
 the definiton of problem (variables,constraints,objective function,...)
 in CVXPY for planning and operation modes.
 """
-import pandas as pd
+import warnings
+
 import cvxpy as cp
 import numpy as np
 from collections import namedtuple
+from hypatia.error_log.Exceptions import NoSolution
+from hypatia.backend.ModelData import ModelData
+from hypatia.backend.ModelVariables import ModelVariables
+from hypatia.utility.constants import ModelMode, OptimizationMode
 from hypatia.utility.utility import (
-    invcosts,
-    invcosts_annuity,
-    salvage_factor,
-    newcap_accumulated,
-    line_newcap_accumulated,
-    _calc_variable_overall,
-    _calc_production_overall,
-    fixcosts,
-    line_varcost,
-    decomcap,
-    line_decomcap,
-    available_resource_prod,
-    annual_activity,
-    storage_state_of_charge,
-    get_regions_with_storage,
-    storage_max_flow,
+    get_emission_types
 )
-
 import logging
-
 
 logger = logging.getLogger(__name__)
 
 
 RESULTS = [
-    "variables",
+    "technology_prod",
+    "production_annual",
+    "technology_use",
+    "consumption_annual",
+    "unmet_demand_annual",
     "cost_fix",
     "cost_variable",
     "totalcapacity",
     "cost_fix_tax",
     "cost_fix_sub",
-    "emission_cost",
-    "CO2_equivalent",
+    "cost_unmet_demand",
+    "emission_cost_by_type",
+    "emission_cost_by_region",
+    "emission_by_type",
+    "captured_emission_by_type",
+    "used_emissions_by_type",
     "demand",
+    "storage_SOC",
+    "residual_capacity",
+    "carrier_ratio_in",
+    "carrier_ratio_out",
+    "tot_emissions",
+    "unmetdemandbycarrier"
 ]
 
 PLANNING_RESULTS = [
     "cost_decom",
     "decommissioned_capacity",
+    "new_capacity",
+    "real_new_capacity",
+    "units_online",
+    "units_online_technologies",
     "cost_inv",
     "salvage_inv",
     "cost_inv_tax",
     "cost_inv_sub",
 ]
+
+MULTI_NODE_RESULTS = [
+    "line_import",
+    "line_import_annual",
+    "line_export",
+    "line_export_annual",
+]
+
+# Relative slack on an emission bound (second step of run_MinEm, points of
+# run_MO). With the exact minimum as bound a solver
+# can report the problem infeasible, because the minimum it found satisfies its
+# own tolerances but not the bound exactly. max(|.|, 1) keeps the slack positive
+# and meaningful for zero or negative minimum emissions.
+EMISSION_SLACK = 1e-6
+
+
+def emission_bound(minimum):
+    """The emission bound used in place of the exact minimum."""
+    return minimum + EMISSION_SLACK * max(abs(minimum), 1.0)
+
+
+def check_solution(problem, run):
+    """Decide whether the solution of a solved problem can be used.
+
+    * "optimal": yes.
+    * "optimal_inaccurate": yes, with a warning: the solver met looser
+      tolerances than requested.
+    * "user_limit" (e.g. a time limit) with a feasible solution: yes, with a
+      warning: the solution is feasible but not proven optimal (for a MIP, see
+      the gap in the solver log).
+    * anything else (infeasible, unbounded, no solution found): NoSolution.
+
+    ``run`` names the run in the messages, e.g. "the least-cost run".
+    """
+    status = problem.status
+    if status == cp.OPTIMAL:
+        return
+    has_solution = problem.value is not None and np.isfinite(problem.value) and all(
+        v.value is not None for v in problem.variables()
+    )
+    if status == cp.OPTIMAL_INACCURATE and has_solution:
+        warnings.warn(f"{run}: the solver reports an inaccurate optimum (status "
+                      f"'{status}'); results are kept.", UserWarning, stacklevel=3)
+        return
+    if status == cp.USER_LIMIT and has_solution:
+        warnings.warn(f"{run}: the solver stopped at a limit (status '{status}', e.g. a "
+                      f"time limit) with a feasible solution, which is kept but not proven "
+                      f"optimal.", UserWarning, stacklevel=3)
+        return
+    raise NoSolution(f"{run}: no usable solution (solver status: '{status}'). An "
+                     f"infeasible model is easier to diagnose with ensure_feasibility='Yes'.")
 
 
 class BuildModel:
@@ -71,1255 +128,165 @@ class BuildModel:
 
     """
 
-    def __init__(self, sets):
+    def __init__(self, model_data: ModelData):
 
-        self.sets = sets
+        self.model_data = model_data
+
+        # define all primary and secondary variables
+        self.vars = ModelVariables(self.model_data)
+
+        # create all constraints; constraints_by_class keeps them grouped by the
+        # class that made them (used to inspect or test the built model)
         self.constr = []
-        timeslice_fraction = self.sets.timeslice_fraction
+        self.constraints_by_class = {}
+        for constraint in self.model_data.settings.constraints:
+            rules = constraint(self.model_data, self.vars).get()
+            self.constraints_by_class[constraint.__name__] = rules
+            self.constr += rules
+
+        timeslice_fraction = self.model_data.settings.timeslice_fraction
         if not isinstance(timeslice_fraction, int):
-            timeslice_fraction.shape = (len(self.sets.time_steps), 1)
+            timeslice_fraction.shape = (len(self.model_data.settings.time_steps), 1)
         self.timeslice_fraction = timeslice_fraction
 
-        self._set_variables()
+        # Total emissions are always computed: they are the objective in "MinEm"
+        # and "Multi" runs, and are reported as total_emission in every mode.
+        # (The previous test "optimization == Multi or MinEm" was always true.)
+        self._set_regional_emission_objective()
+        self._set_final_emission_objective()
 
         # calling the methods based on the defined mode by the user
-        if self.sets.mode == "Planning":
-
-            self._calc_variable_planning()
-            self._balance_()
-            self._constr_totalcapacity_regional()
-            self._constr_newcapacity_regional()
-            self._constr_balance()
-            self._constr_resource_tech_availability()
-            self._constr_tech_efficiency()
-            self._constr_prod_annual()
-            self._constr_emission_cap()
-            self._calc_variable_storage_SOC()
-            self._constr_storage_max_min_charge()
-            self._constr_storage_max_flow_in_out()
+            
+        if self.model_data.settings.mode == ModelMode.Planning:
             self._set_regional_objective_planning()
 
-            if len(self.sets.regions) == 1:
+            if not self.model_data.settings.multi_node:
                 self._set_final_objective_singlenode()
-
-            elif len(self.sets.regions) > 1:
-
-                self._calc_variable_planning_line()
-                self._constr_totalcapacity_line()
-                self._constr_totalcapacity_overall()
-                self._constr_newcapacity_overall()
-                self._constr_line_availability()
-                self._constr_trade_balance()
-                self._constr_prod_annual_overall()
+            else:
                 self._set_lines_objective_planning()
                 self._set_final_objective_multinode()
 
-        elif self.sets.mode == "Operation":
-
-            self._calc_variable_operation()
-            self._balance_()
-            self._constr_balance()
-            self._constr_resource_tech_availability()
-            self._constr_tech_efficiency()
-            self._constr_prod_annual()
-            self._constr_emission_cap()
-            self._calc_variable_storage_SOC()
-            self._constr_storage_max_min_charge()
-            self._constr_storage_max_flow_in_out()
+        elif self.model_data.settings.mode == ModelMode.Operation:
             self._set_regional_objective_operation()
 
-            if len(self.sets.regions) == 1:
+            if not self.model_data.settings.multi_node:
                 self._set_final_objective_singlenode()
-
-            elif len(self.sets.regions) > 1:
-
-                self._calc_variable_operation_line()
-                self._constr_line_availability()
-                self._constr_trade_balance()
-                self._constr_prod_annual_overall()
+            else:
                 self._set_lines_objective_operation()
                 self._set_final_objective_multinode()
+                
+        self.NPC = self.global_objective
+        self.total_emission = self.global_emission_objective
+                    
+
+    def _results(self):
+        """The result expressions of this model, as a named tuple."""
+        names = RESULTS.copy()
+        if self.model_data.settings.multi_node:
+            if self.model_data.settings.mode == ModelMode.Planning:
+                names += [
+                    "line_totalcapacity",
+                    "line_new_capacity",
+                    "real_new_line_capacity",
+                    "line_decommissioned_capacity",
+                    "cost_inv_line",
+                    "salvage_inv_line",
+                    "cost_fix_line",
+                    "cost_decom_line",
+                    "cost_variable_line",
+                    "tot_cost_multi_node",
+                ]
+            else:
+                names += [
+                    "line_totalcapacity",
+                    "cost_fix_line",
+                    "cost_variable_line",
+                    "tot_cost_multi_node",
+                ]
+        else:
+            names += ["tot_cost_single_node"]
+        if self.model_data.settings.mode == ModelMode.Planning:
+            names += PLANNING_RESULTS
+        if self.model_data.settings.multi_node:
+            names += MULTI_NODE_RESULTS
+        result_collector = namedtuple("result", names)
+        return result_collector(**{name: getattr(self.vars, name) for name in names})
+
+    def _minimise(self, objective, constraints, run, verbosity, solver, **kwargs):
+        """Solve min objective s.t. constraints; raise NoSolution if unusable."""
+        problem = cp.Problem(cp.Minimize(objective), constraints)
+        problem.solve(solver=solver, verbose=verbosity, **kwargs)
+        check_solution(problem, run)
+        return problem
 
     def _solve(self, verbosity, solver, **kwargs):
+        """Minimise the total cost; return the results."""
+        self._minimise(self.global_objective, self.constr, "The model",
+                       verbosity, solver, **kwargs)
+        return self._results()
 
-        """
-        Creates a CVXPY problem instance, if the output status is optimal,
-        returns the results to the interface
-        """
-
-        objective = cp.Minimize(self.global_objective)
-        problem = cp.Problem(objective, self.constr)
-        problem.solve(solver=solver, verbose=verbosity, **kwargs)
-
-        if problem.status == "optimal":
-
-            # Reshape the demand
-            self.demand = {
-                reg: self.sets.data[reg]["demand"] for reg in self.sets.regions
-            }
-
-            res = RESULTS.copy()
-            to_add = []
-            if self.sets.multi_node:
-                if self.sets.mode == "Planning":
-                    to_add = [
-                        "line_totalcapacity",
-                        "line_decommissioned_capacity",
-                        "cost_inv_line",
-                        "cost_fix_line",
-                        "cost_decom_line",
-                        "cost_variable_line",
-                    ]
-                else:
-                    to_add = [
-                        "line_totalcapacity",
-                        "cost_fix_line",
-                        "cost_variable_line",
-                    ]
-            if self.sets.mode == "Planning":
-                to_add.extend(PLANNING_RESULTS)
-
-            res.extend(to_add)
-            result_collector = namedtuple("result", res)
-            results = result_collector(
-                **{result: getattr(self, result) for result in res}
+    def _solve_MO(self, number_solutions, path, verbosity, solver, **kwargs):
+        """Least-cost and least-emission runs; return the emission bounds of the
+        number_solutions points to solve, evenly spaced from the least-cost
+        emissions down to the minimum, each plus EMISSION_SLACK."""
+        if self.model_data.settings.optimization != OptimizationMode.Multi:
+            raise ValueError(
+                "run_MO needs a model created with optimization='Multi'."
             )
 
-            return results
+        print("\n ----- NEW RUN - Least Cost ------ \n")
+        self._minimise(self.global_objective, self.constr, "run_MO: the least-cost run",
+                       verbosity, solver, **kwargs)
+        max_emissions = float(np.ravel(self.vars.tot_emissions.value)[0])
 
-        else:
-            print(
-                "No solution found and no result will be uploaded to the model",
-                "critical",
+        print("\n ----- NEW RUN - Least Emissions ----- \n")
+        self._minimise(self.global_emission_objective, self.constr,
+                       "run_MO: the least-emission run", verbosity, solver, **kwargs)
+        min_emissions = float(np.ravel(self.global_emission_objective.value)[0])
+
+        # Every bound gets the slack: the first one equals the emissions of the
+        # least-cost solution and the last one the minimum, and both can be
+        # reported infeasible as exact bounds (on Atlantis they coincide).
+        step = (max_emissions - min_emissions) / (number_solutions - 1)
+        return [emission_bound(max_emissions - i * step) for i in range(number_solutions)]
+
+    def _solve_with_emission(self, emission_value, verbosity, solver, **kwargs):
+        """Least cost with total emissions <= emission_value.
+
+        Returns the results, or None (with a warning) when this point has no
+        usable solution, so that the other points of run_MO are still saved.
+        """
+        print("\n ------ NEW RUN Solution ------ \n")
+        try:
+            self._minimise(self.global_objective,
+                           self.constr + [self.vars.tot_emissions <= emission_value],
+                           f"run_MO: the point with emissions <= {emission_value:g}",
+                           verbosity, solver, **kwargs)
+        except NoSolution as error:
+            warnings.warn(str(error), UserWarning, stacklevel=2)
+            return None
+        return self._results()
+
+    def _solve_MinEm(self, verbosity, solver, **kwargs):
+        """Minimise the emissions, then the cost among the solutions whose
+        emissions are within EMISSION_SLACK of the minimum."""
+        print("\n ------------------- NEW RUN ------------------- \n")
+
+        if self.model_data.settings.optimization == OptimizationMode.Single:
+            raise ValueError(
+                "run_MinEm needs a model created with optimization='MinEm' or 'Multi'."
             )
 
-    def _set_variables(self):
-
-        """
-        Creates the matrixed-based variables of the problem
-        in a nested dict format for each region and each technology category.
-        """
-
-        technology_prod = {}
-        technology_use = {}
-        new_capacity = {}
-        line_newcapacity = {}
-        line_import = {}
-        line_export = {}
-
-        for reg in self.sets.regions:
-            regional_prod = {}
-            regional_use = {}
-            for key in self.sets.Technologies[reg].keys():
-
-                if key != "Demand":
-
-                    regional_prod[key] = cp.Variable(
-                        shape=(
-                            len(self.sets.main_years) * len(self.sets.time_steps),
-                            len(self.sets.Technologies[reg][key]),
-                        ),
-                        nonneg=True,
-                    )
-                if key != "Demand" and key != "Supply":
-                    regional_use[key] = cp.Variable(
-                        shape=(
-                            len(self.sets.main_years) * len(self.sets.time_steps),
-                            len(self.sets.Technologies[reg][key]),
-                        ),
-                        nonneg=True,
-                    )
-
-            technology_prod[reg] = regional_prod
-            technology_use[reg] = regional_use
-
-            export_ = {}
-            import_ = {}
-            for reg_ in self.sets.regions:
-
-                if reg_ != reg:
-                    export_[reg_] = cp.Variable(
-                        shape=(
-                            len(self.sets.main_years) * len(self.sets.time_steps),
-                            len(self.sets.glob_mapping["Carriers_glob"].index),
-                        ),
-                        nonneg=True,
-                    )
-                    import_[reg_] = cp.Variable(
-                        shape=(
-                            len(self.sets.main_years) * len(self.sets.time_steps),
-                            len(self.sets.glob_mapping["Carriers_glob"].index),
-                        ),
-                        nonneg=True,
-                    )
-
-            line_export[reg] = export_
-            line_import[reg] = import_
-
-        self.variables = {
-            "productionbyTechnology": technology_prod,
-            "usebyTechnology": technology_use,
-        }
-
-        if len(self.sets.regions) > 1:
-
-            self.variables.update(
-                {"line_export": line_export, "line_import": line_import,}
-            )
-
-        if self.sets.mode == "Planning":
-
-            for reg in self.sets.regions:
-                regional_newcap = {}
-                for key in self.sets.Technologies[reg].keys():
-
-                    if key != "Demand":
-
-                        regional_newcap[key] = cp.Variable(
-                            shape=(
-                                len(self.sets.main_years),
-                                len(self.sets.Technologies[reg][key]),
-                            ),
-                            nonneg=True,
-                        )
-
-                new_capacity[reg] = regional_newcap
-
-            self.variables.update({"newcapacity": new_capacity})
-
-            if len(self.sets.regions) > 1:
-
-                for line in self.sets.lines_list:
-
-                    line_newcapacity[line] = cp.Variable(
-                        shape=(
-                            len(self.sets.main_years),
-                            len(self.sets.glob_mapping["Carriers_glob"].index),
-                        ),
-                        nonneg=True,
-                    )
-
-                self.variables.update({"line_newcapacity": line_newcapacity})
-
-    def _calc_variable_planning(self):
-
-        """
-        Calculates all the cost components of the objective function and the
-        intermediate variables in the planning mode, for each region
-        """
-
-        self.cost_inv = {}
-        self.cost_inv_tax = {}
-        self.cost_inv_sub = {}
-        self.cost_inv_fvalue = {}
-        self.salvage_inv = {}
-        self.accumulated_newcapacity = {}
-        self.totalcapacity = {}
-        self.cost_fix = {}
-        self.cost_fix_tax = {}
-        self.cost_fix_sub = {}
-        self.decommissioned_capacity = {}
-        self.cost_decom = {}
-        self.cost_variable = {}
-        self.CO2_equivalent = {}
-        self.emission_cost = {}
-        self.production_annual = {}
-
-        for reg in self.sets.regions:
-
-            cost_inv_regional = {}
-            cost_inv_tax_regional = {}
-            cost_inv_sub_regional = {}
-            cost_fvalue_regional = {}
-            salvage_inv_regional = {}
-            accumulated_newcapacity_regional = {}
-            totalcapacity_regional = {}
-            cost_fix_regional = {}
-            cost_fix_tax_regional = {}
-            cost_fix_Sub_regional = {}
-            decomcapacity_regional = {}
-            cost_decom_regional = {}
-            cost_variable_regional = {}
-            CO2_equivalent_regional = {}
-            emission_cost_regional = {}
-            production_annual_regional = {}
-
-            for key in self.variables["newcapacity"][reg].keys():
-
-                (
-                    cost_inv_regional[key],
-                    cost_inv_tax_regional[key],
-                    cost_inv_sub_regional[key],
-                ) = invcosts(
-                    self.sets.data[reg]["tech_inv"][key],
-                    self.variables["newcapacity"][reg][key],
-                    self.sets.data[reg]["inv_taxsub"]["Tax"][key],
-                    self.sets.data[reg]["inv_taxsub"]["Sub"][key],
-                )
-
-                salvage_inv_regional[key] = cp.multiply(
-                    salvage_factor(
-                        self.sets.main_years,
-                        self.sets.Technologies[reg][key],
-                        self.sets.data[reg]["tech_lifetime"].loc[:, key],
-                        self.sets.data[reg]["interest_rate"].loc[:, key],
-                        self.sets.data[reg]["discount_rate"],
-                        self.sets.data[reg]["economic_lifetime"].loc[:, key],
-                    ),
-                    cost_inv_regional[key],
-                )
-
-                accumulated_newcapacity_regional[key] = newcap_accumulated(
-                    self.variables["newcapacity"][reg][key],
-                    self.sets.Technologies[reg][key],
-                    self.sets.main_years,
-                    self.sets.data[reg]["tech_lifetime"].loc[:, key],
-                )
-
-                totalcapacity_regional[key] = (
-                    accumulated_newcapacity_regional[key]
-                    + self.sets.data[reg]["tech_residual_cap"].loc[:, key]
-                )
-
-                (
-                    cost_fix_regional[key],
-                    cost_fix_tax_regional[key],
-                    cost_fix_Sub_regional[key],
-                ) = fixcosts(
-                    self.sets.data[reg]["tech_fixed_cost"][key],
-                    totalcapacity_regional[key],
-                    self.sets.data[reg]["fix_taxsub"]["Tax"][key],
-                    self.sets.data[reg]["fix_taxsub"]["Sub"][key],
-                )
-
-                decomcapacity_regional[key] = decomcap(
-                    self.variables["newcapacity"][reg][key],
-                    self.sets.Technologies[reg][key],
-                    self.sets.main_years,
-                    self.sets.data[reg]["tech_lifetime"].loc[:, key],
-                )
-
-                cost_decom_regional[key] = cp.multiply(
-                    self.sets.data[reg]["tech_decom_cost"].loc[:, key].values,
-                    decomcapacity_regional[key],
-                )
-
-                production_annual_regional[key] = annual_activity(
-                    self.variables["productionbyTechnology"][reg][key],
-                    self.sets.main_years,
-                    self.sets.time_steps,
-                )
-
-                cost_variable_regional[key] = cp.multiply(
-                    production_annual_regional[key],
-                    self.sets.data[reg]["tech_var_cost"].loc[:, key],
-                )
-
-                if key != "Transmission" and key != "Storage":
-
-                    CO2_equivalent_regional[key] = cp.multiply(
-                        production_annual_regional[key],
-                        self.sets.data[reg]["specific_emission"].loc[:, key],
-                    )
-
-                    emission_cost_regional[key] = cp.multiply(
-                        CO2_equivalent_regional[key],
-                        self.sets.data[reg]["carbon_tax"].loc[:, key],
-                    )
-
-                cost_fvalue_regional[key] = invcosts_annuity(
-                    cost_inv_regional[key],
-                    self.sets.data[reg]["interest_rate"].loc[:, key],
-                    self.sets.data[reg]["economic_lifetime"].loc[:, key],
-                    self.sets.Technologies[reg][key],
-                    self.sets.main_years,
-                    self.sets.data[reg]["discount_rate"],
-                )
-
-            self.cost_inv[reg] = cost_inv_regional
-            self.cost_inv_tax[reg] = cost_inv_tax_regional
-            self.cost_inv_sub[reg] = cost_inv_sub_regional
-            self.salvage_inv[reg] = salvage_inv_regional
-            self.totalcapacity[reg] = totalcapacity_regional
-            self.cost_fix[reg] = cost_fix_regional
-            self.cost_fix_tax[reg] = cost_fix_tax_regional
-            self.cost_fix_sub[reg] = cost_fix_Sub_regional
-            self.decommissioned_capacity[reg] = decomcapacity_regional
-            self.cost_decom[reg] = cost_decom_regional
-            self.cost_variable[reg] = cost_variable_regional
-            self.CO2_equivalent[reg] = CO2_equivalent_regional
-            self.emission_cost[reg] = emission_cost_regional
-            self.cost_inv_fvalue[reg] = cost_fvalue_regional
-            self.production_annual[reg] = production_annual_regional
-
-    def _calc_variable_planning_line(self):
-
-        """
-        Calculates all the cost and intermediate variables related to the inter-
-        regional links in the planning mode
-        """
-
-        self.cost_inv_line = {}
-        self.line_accumulated_newcapacity = {}
-        self.line_totalcapacity = {}
-        self.cost_fix_line = {}
-        self.line_decommissioned_capacity = {}
-        self.cost_decom_line = {}
-
-        for key in self.variables["line_newcapacity"].keys():
-
-            self.cost_inv_line[key] = cp.multiply(
-                self.sets.trade_data["line_inv"].loc[:, key].values,
-                self.variables["line_newcapacity"][key],
-            )
-
-            self.line_accumulated_newcapacity[key] = line_newcap_accumulated(
-                self.variables["line_newcapacity"][key],
-                self.sets.glob_mapping["Carriers_glob"]["Carrier"],
-                self.sets.main_years,
-                self.sets.trade_data["line_lifetime"].loc[:, key],
-            )
-
-            self.line_totalcapacity[key] = (
-                self.line_accumulated_newcapacity[key]
-                + self.sets.trade_data["line_residual_cap"].loc[:, key].values
-            )
-
-            self.cost_fix_line[key] = cp.multiply(
-                self.sets.trade_data["line_fixed_cost"].loc[:, key].values,
-                self.line_totalcapacity[key],
-            )
-
-            self.line_decommissioned_capacity[key] = line_decomcap(
-                self.variables["line_newcapacity"][key],
-                self.sets.glob_mapping["Carriers_glob"]["Carrier"],
-                self.sets.main_years,
-                self.sets.trade_data["line_lifetime"].loc[:, key],
-            )
-
-            self.cost_decom_line[key] = cp.multiply(
-                self.sets.trade_data["line_decom_cost"].loc[:, key].values,
-                self.line_decommissioned_capacity[key],
-            )
-
-        self.cost_variable_line = line_varcost(
-            self.sets.trade_data["line_var_cost"],
-            self.variables["line_import"],
-            self.sets.regions,
-            self.sets.main_years,
-            self.sets.time_steps,
-            self.sets.lines_list,
-        )
-
-    def _calc_variable_operation(self):
-
-        """
-        Calculates all the cost components of the objective function and the
-        intermediate variables in the operation mode, for each region
-        """
-
-        self.totalcapacity = {}
-        self.cost_fix = {}
-        self.cost_fix_tax = {}
-        self.cost_fix_sub = {}
-        self.cost_variable = {}
-        self.CO2_equivalent = {}
-        self.emission_cost = {}
-        self.production_annual = {}
-        for reg in self.sets.regions:
-
-            totalcapacity_regional = {}
-            cost_fix_regional = {}
-            cost_fix_tax_regional = {}
-            cost_fix_Sub_regional = {}
-            cost_variable_regional = {}
-            CO2_equivalent_regional = {}
-            emission_cost_regional = {}
-            production_annual_regional = {}
-
-            for key in self.sets.Technologies[reg].keys():
-
-                if key != "Demand":
-
-                    totalcapacity_regional[key] = (
-                        self.sets.data[reg]["tech_residual_cap"].loc[:, key].values
-                    )
-
-                    (
-                        cost_fix_regional[key],
-                        cost_fix_tax_regional[key],
-                        cost_fix_Sub_regional[key],
-                    ) = fixcosts(
-                        self.sets.data[reg]["tech_fixed_cost"][key],
-                        totalcapacity_regional[key],
-                        self.sets.data[reg]["fix_taxsub"]["Tax"][key],
-                        self.sets.data[reg]["fix_taxsub"]["Sub"][key],
-                    )
-
-                    production_annual_regional[key] = annual_activity(
-                        self.variables["productionbyTechnology"][reg][key],
-                        self.sets.main_years,
-                        self.sets.time_steps,
-                    )
-
-                    cost_variable_regional[key] = cp.multiply(
-                        production_annual_regional[key],
-                        self.sets.data[reg]["tech_var_cost"].loc[:, key],
-                    )
-
-                    if key != "Transmission" and key != "Storage":
-
-                        CO2_equivalent_regional[key] = cp.multiply(
-                            production_annual_regional[key],
-                            self.sets.data[reg]["specific_emission"].loc[:, key],
-                        )
-
-                        emission_cost_regional[key] = cp.multiply(
-                            CO2_equivalent_regional[key],
-                            self.sets.data[reg]["carbon_tax"].loc[:, key],
-                        )
-
-            self.totalcapacity[reg] = totalcapacity_regional
-            self.cost_fix[reg] = cost_fix_regional
-            self.cost_fix_tax[reg] = cost_fix_tax_regional
-            self.cost_fix_sub[reg] = cost_fix_Sub_regional
-            self.cost_variable[reg] = cost_variable_regional
-            self.CO2_equivalent[reg] = CO2_equivalent_regional
-            self.emission_cost[reg] = emission_cost_regional
-            self.production_annual[reg] = production_annual_regional
-
-    def _calc_variable_operation_line(self):
-
-        """
-        Calculates all the cost and intermediate variables related to the inter-
-        regional links in the operation mode
-        """
-
-        self.line_totalcapacity = {}
-        self.cost_fix_line = {}
-        for key in self.sets.lines_list:
-
-            self.line_totalcapacity[key] = (
-                self.sets.trade_data["line_residual_cap"].loc[:, key].values
-            )
-            self.cost_fix_line[key] = cp.multiply(
-                self.sets.trade_data["line_fixed_cost"].loc[:, key].values,
-                self.line_totalcapacity[key],
-            )
-
-        self.cost_variable_line = line_varcost(
-            self.sets.trade_data["line_var_cost"],
-            self.variables["line_import"],
-            self.sets.regions,
-            self.sets.main_years,
-            self.sets.time_steps,
-            self.sets.lines_list,
-        )
-
-    def _calc_variable_storage_SOC(self):
-
-        """
-        Calculates the annual state of charge of the on grid storage technologies,
-        in the models with hourly temporal resolution
-        """
-
-        self.storage_SOC = {}
-
-        for reg in get_regions_with_storage(self.sets):
-
-            self.storage_SOC[reg] = storage_state_of_charge(
-                self.sets.data[reg]["storage_initial_SOC"],
-                self.variables["usebyTechnology"][reg]["Storage"],
-                self.variables["productionbyTechnology"][reg]["Storage"],
-                self.sets.main_years,
-                self.sets.time_steps,
-                self.sets.data[reg]["storage_charge_efficiency"],
-                self.sets.data[reg]["storage_discharge_efficiency"],
-            )
-
-    def _balance_(self):
-
-        """
-        Creates the dictionaries for the annual total production by each technology,
-        total consumption by each technology, total import,total exports and total final demand
-        of each energy carrier within each region
-        """
-
-        self.totalusebycarrier = {}
-        self.totalprodbycarrier = {}
-        self.totalimportbycarrier = {}
-        self.totalexportbycarrier = {}
-        self.totaldemandbycarrier = {}
-
-        for reg in self.sets.regions:
-
-            totalusebycarrier_regional = {}
-            totalprodbycarrier_regional = {}
-            totalimportbycarrier_regional = {}
-            totalexportbycarrier_regional = {}
-            totaldemandbycarrier_regional = {}
-
-            for carr in self.sets.glob_mapping["Carriers_glob"]["Carrier"]:
-
-                totalusebycarrier_regional[carr] = np.zeros(
-                    (len(self.sets.main_years) * len(self.sets.time_steps),)
-                )
-                totalprodbycarrier_regional[carr] = np.zeros(
-                    (len(self.sets.main_years) * len(self.sets.time_steps),)
-                )
-                totalimportbycarrier_regional[carr] = np.zeros(
-                    (len(self.sets.main_years) * len(self.sets.time_steps),)
-                )
-                totalexportbycarrier_regional[carr] = np.zeros(
-                    (len(self.sets.main_years) * len(self.sets.time_steps),)
-                )
-                totaldemandbycarrier_regional[carr] = np.zeros(
-                    (len(self.sets.main_years) * len(self.sets.time_steps),)
-                )
-
-                for key in self.sets.Technologies[reg].keys():
-
-                    for indx, tech in enumerate(self.sets.Technologies[reg][key]):
-
-                        if (
-                            carr
-                            in self.sets.mapping[reg]["Carrier_input"]
-                            .loc[
-                                self.sets.mapping[reg]["Carrier_input"]["Technology"]
-                                == tech
-                            ]["Carrier_in"]
-                            .values
-                        ):
-
-                            if key == "Conversion_plus":
-
-                                totalusebycarrier_regional[carr] += cp.multiply(
-                                    self.variables["usebyTechnology"][reg][key][
-                                        :, indx
-                                    ],
-                                    self.sets.data[reg]["carrier_ratio_in"][
-                                        (tech, carr)
-                                    ].values,
-                                )
-
-                            elif key == "Demand":
-
-                                totaldemandbycarrier_regional[carr] += self.sets.data[
-                                    reg
-                                ]["demand"][tech].values
-
-                            elif key != "Supply":
-
-                                totalusebycarrier_regional[carr] += self.variables[
-                                    "usebyTechnology"
-                                ][reg][key][:, indx]
-
-                        if (
-                            carr
-                            in self.sets.mapping[reg]["Carrier_output"]
-                            .loc[
-                                self.sets.mapping[reg]["Carrier_output"]["Technology"]
-                                == tech
-                            ]["Carrier_out"]
-                            .values
-                        ):
-                            if key == "Conversion_plus":
-
-                                totalprodbycarrier_regional[carr] += cp.multiply(
-                                    self.variables["productionbyTechnology"][reg][key][
-                                        :, indx
-                                    ],
-                                    self.sets.data[reg]["carrier_ratio_out"][
-                                        (tech, carr)
-                                    ].values,
-                                )
-                            else:
-
-                                totalprodbycarrier_regional[carr] += self.variables[
-                                    "productionbyTechnology"
-                                ][reg][key][:, indx]
-
-                if len(self.sets.regions) > 1:
-
-                    for key in self.variables["line_import"][reg].keys():
-
-                        if "{}-{}".format(reg, key) in self.sets.lines_list:
-
-                            line_eff = (
-                                pd.concat(
-                                    [
-                                        self.sets.trade_data["line_eff"][
-                                            ("{}-{}".format(reg, key), carr)
-                                        ]
-                                    ]
-                                    * len(self.sets.time_steps)
-                                )
-                                .sort_index()
-                                .values
-                            )
-
-                        elif "{}-{}".format(key, reg) in self.sets.lines_list:
-
-                            line_eff = (
-                                pd.concat(
-                                    [
-                                        self.sets.trade_data["line_eff"][
-                                            ("{}-{}".format(key, reg), carr)
-                                        ]
-                                    ]
-                                    * len(self.sets.time_steps)
-                                )
-                                .sort_index()
-                                .values
-                            )
-
-                        totalimportbycarrier_regional[carr] += cp.multiply(
-                            self.variables["line_import"][reg][key][
-                                :,
-                                list(
-                                    self.sets.glob_mapping["Carriers_glob"]["Carrier"]
-                                ).index(carr),
-                            ],
-                            line_eff,
-                        )
-
-                        totalexportbycarrier_regional[carr] += self.variables[
-                            "line_export"
-                        ][reg][key][
-                            :,
-                            list(
-                                self.sets.glob_mapping["Carriers_glob"]["Carrier"]
-                            ).index(carr),
-                        ]
-
-            self.totalusebycarrier[reg] = totalusebycarrier_regional
-            self.totalprodbycarrier[reg] = totalprodbycarrier_regional
-            self.totalimportbycarrier[reg] = totalimportbycarrier_regional
-            self.totalexportbycarrier[reg] = totalexportbycarrier_regional
-            self.totaldemandbycarrier[reg] = totaldemandbycarrier_regional
-
-    def _constr_balance(self):
-
-        """
-        Ensures the energy balance of each carrier within each region
-        """
-        for reg in self.sets.regions:
-            for carr in self.sets.glob_mapping["Carriers_glob"]["Carrier"]:
-
-                self.totalusebycarrier[reg][carr] = cp.reshape(
-                    self.totalusebycarrier[reg][carr],
-                    self.totalprodbycarrier[reg][carr].shape,
-                )
-
-                self.constr.append(
-                    self.totalprodbycarrier[reg][carr]
-                    + self.totalimportbycarrier[reg][carr]
-                    - self.totalusebycarrier[reg][carr]
-                    - self.totalexportbycarrier[reg][carr]
-                    - self.totaldemandbycarrier[reg][carr]
-                    == 0
-                )
-
-    def _constr_trade_balance(self):
-
-        """
-        Ensure sthe trade balance among any pairs of regions before the transmission
-        loss
-        """
-
-        for reg in self.sets.regions:
-
-            for key in self.variables["line_import"][reg].keys():
-
-                self.constr.append(
-                    self.variables["line_import"][reg][key]
-                    - self.variables["line_export"][key][reg]
-                    == 0
-                )
-
-    def _constr_resource_tech_availability(self):
-
-        """
-        Guarantees the adequecy of total capacity of each technology based on
-        the technology capacity factor and resource availability
-        """
-
-        for reg in self.sets.regions:
-
-            for key in self.variables["productionbyTechnology"][reg].keys():
-
-                if key != "Storage":
-
-                    for indx, year in enumerate(self.sets.main_years):
-
-                        self.available_prod = available_resource_prod(
-                            self.totalcapacity[reg][key][indx : indx + 1, :],
-                            self.sets.data[reg]["res_capacity_factor"]
-                            .loc[(year, slice(None)), (key, slice(None))]
-                            .values,
-                            self.timeslice_fraction,
-                            self.sets.data[reg]["annualprod_per_unitcapacity"]
-                            .loc[:, (key, slice(None))]
-                            .values,
-                        )
-
-                        self.constr.append(
-                            self.available_prod
-                            - self.variables["productionbyTechnology"][reg][key][
-                                indx
-                                * len(self.sets.time_steps) : (indx + 1)
-                                * len(self.sets.time_steps),
-                                :,
-                            ]
-                            >= 0
-                        )
-
-                        self.constr.append(
-                            cp.multiply(
-                                cp.sum(self.available_prod, axis=0),
-                                self.sets.data[reg]["tech_capacity_factor"].loc[
-                                    year, (key, slice(None))
-                                ],
-                            )
-                            - cp.sum(
-                                self.variables["productionbyTechnology"][reg][key][
-                                    indx
-                                    * len(self.sets.time_steps) : (indx + 1)
-                                    * len(self.sets.time_steps),
-                                    :,
-                                ],
-                                axis=0,
-                            )
-                            >= 0
-                        )
-
-    def _constr_line_availability(self):
-
-        """
-        Guarantees the adequecy of inter-regional link capacities based on their
-        capacity factor
-        """
-
-        for reg in self.sets.regions:
-
-            for key, value in self.variables["line_import"][reg].items():
-
-                for indx, year in enumerate(self.sets.main_years):
-
-                    if "{}-{}".format(reg, key) in self.sets.lines_list:
-
-                        capacity_factor = (
-                            self.sets.trade_data["line_capacity_factor"]
-                            .loc[year, ("{}-{}".format(reg, key), slice(None))]
-                            .values
-                        )
-                        capacity_to_production = (
-                            self.sets.trade_data["annualprod_per_unitcapacity"]
-                            .loc[:, ("{}-{}".format(reg, key), slice(None))]
-                            .values
-                        )
-                        capacity = self.line_totalcapacity["{}-{}".format(reg, key)][
-                            indx : indx + 1, :
-                        ]
-
-                    elif "{}-{}".format(key, reg) in self.sets.lines_list:
-
-                        capacity_factor = (
-                            self.sets.trade_data["line_capacity_factor"]
-                            .loc[year, ("{}-{}".format(key, reg), slice(None))]
-                            .values
-                        )
-                        capacity_to_production = (
-                            self.sets.trade_data["annualprod_per_unitcapacity"]
-                            .loc[:, ("{}-{}".format(key, reg), slice(None))]
-                            .values
-                        )
-                        capacity = self.line_totalcapacity["{}-{}".format(key, reg)][
-                            indx : indx + 1, :
-                        ]
-
-                    line_import = cp.sum(
-                        value[
-                            indx
-                            * len(self.sets.time_steps) : (indx + 1)
-                            * len(self.sets.time_steps),
-                            :,
-                        ],
-                        axis=0,
-                    )
-                    line_import = cp.reshape(line_import, capacity_to_production.shape)
-                    capacity_factor.shape = capacity_to_production.shape
-
-                    self.constr.append(
-                        cp.multiply(
-                            cp.multiply(capacity, capacity_to_production),
-                            self.timeslice_fraction,
-                        )
-                        - value[
-                            indx
-                            * len(self.sets.time_steps) : (indx + 1)
-                            * len(self.sets.time_steps),
-                            :,
-                        ]
-                        >= 0
-                    )
-                    self.constr.append(
-                        cp.multiply(
-                            cp.multiply(capacity, capacity_factor),
-                            capacity_to_production,
-                        )
-                        - line_import
-                        >= 0
-                    )
-
-    def _constr_totalcapacity_regional(self):
-
-        """
-        Defines the annual upper and lower limit on the total capacity 
-        of each technology within each region
-        """
-        for reg in self.sets.regions:
-
-            for key, value in self.totalcapacity[reg].items():
-
-                self.constr.append(
-                    value - self.sets.data[reg]["tech_mintotcap"].loc[:, key].values
-                    >= 0
-                )
-                self.constr.append(
-                    value - self.sets.data[reg]["tech_maxtotcap"].loc[:, key] <= 0
-                )
-
-    def _constr_totalcapacity_overall(self):
-
-        """
-        Defines the annual upper and lower limit on the aggregated total capacity
-        of each technology over all the regions
-        """
-
-        self.totalcapacity_overall = _calc_variable_overall(
-            self.sets.glob_mapping["Technologies_glob"],
-            self.sets.regions,
-            self.sets.main_years,
-            self.sets.Technologies,
-            self.totalcapacity,
-        )
-
-        for tech, value in self.totalcapacity_overall.items():
-
-            self.constr.append(
-                value - self.sets.global_data["global_mintotcap"].loc[:, tech].values
-                >= 0
-            )
-            self.constr.append(
-                value - self.sets.global_data["global_maxtotcap"].loc[:, tech].values
-                <= 0
-            )
-
-    def _constr_totalcapacity_line(self):
-
-        """
-        Defines the upper and lower limit on the annual total capacity of the
-        inter-regional links
-        """
-
-        for key, value in self.line_totalcapacity.items():
-
-            self.constr.append(
-                value <= self.sets.trade_data["line_maxtotcap"][key].values
-            )
-            self.constr.append(
-                value >= self.sets.trade_data["line_mintotcap"][key].values
-            )
-
-    def _constr_newcapacity_regional(self):
-
-        """
-        Defines the upper and lower limit on the annual new installed capacity
-        of each technology within each region
-        """
-
-        for reg in self.sets.regions:
-
-            for key, value in self.variables["newcapacity"][reg].items():
-
-                self.constr.append(
-                    value >= self.sets.data[reg]["tech_min_newcap"].loc[:, key]
-                )
-                self.constr.append(
-                    value <= self.sets.data[reg]["tech_max_newcap"].loc[:, key]
-                )
-
-    def _constr_newcapacity_overall(self):
-
-        """
-        Defines the upper and lower limit on the aggregated new installed capacity
-        of each technology over all the regions
-        """
-
-        self.newcapacity_overall = _calc_variable_overall(
-            self.sets.glob_mapping["Technologies_glob"],
-            self.sets.regions,
-            self.sets.main_years,
-            self.sets.Technologies,
-            self.variables["newcapacity"],
-        )
-
-        for tech, value in self.newcapacity_overall.items():
-            self.constr.append(
-                value - self.sets.global_data["global_min_newcap"].loc[:, tech] >= 0
-            )
-            self.constr.append(
-                value - self.sets.global_data["global_max_newcap"].loc[:, tech] <= 0
-            )
-
-    def _constr_newcapacity_line(self):
-
-        """
-        Defines the upper and lower limit on the annual new installed capacity
-        of the inter-regional links
-        """
-
-        for key, value in self.variables["newcapaciy"].items():
-
-            self.constr.append(value <= self.sets.trade_data["line_max_newcap"][key])
-            self.constr.append(value >= self.sets.trade_data["line_min_newcap"][key])
-
-    def _constr_tech_efficiency(self):
-
-        """
-        Defines the relationship between the input and output activity of 
-        conversion, transmission and conversion-plus technologies
-        """
-
-        for reg in self.sets.regions:
-
-            for key, value in self.variables["productionbyTechnology"][reg].items():
-
-                if key != "Supply" and key != "Storage":
-
-                    tech_efficiency_reshape = pd.concat(
-                        [self.sets.data[reg]["tech_efficiency"][key]]
-                        * len(self.sets.time_steps)
-                    ).sort_index()
-
-                    self.constr.append(
-                        value
-                        - cp.multiply(
-                            self.variables["usebyTechnology"][reg][key],
-                            tech_efficiency_reshape.values,
-                        )
-                        == 0
-                    )
-
-    def _constr_prod_annual(self):
-
-        """
-        Defines the upper and lower limit for the annual production of the technologies
-        within each region
-        """
-
-        for reg in self.sets.regions:
-
-            for key, value in self.variables["productionbyTechnology"][reg].items():
-
-                production_annual = annual_activity(
-                    value, self.sets.main_years, self.sets.time_steps,
-                )
-                if key != "Transmission" and key != "Storage":
-
-                    self.constr.append(
-                        production_annual
-                        - self.sets.data[reg]["tech_max_production"].loc[
-                            :, (key, slice(None))
-                        ]
-                        <= 0
-                    )
-                    self.constr.append(
-                        production_annual
-                        - self.sets.data[reg]["tech_min_production"].loc[
-                            :, (key, slice(None))
-                        ]
-                        >= 0
-                    )
-
-    def _constr_prod(self):
-
-        """
-        Defines the upper and lower limit for the hourly production of the technologies
-        within each region
-        """
-
-        for reg in self.sets.regions:
-
-            for key, value in self.variables["productionbyTechnology"][reg].items():
-
-                if key != "Transmission" and key != "Storage":
-
-                    self.constr.append(
-                        value
-                        - self.sets.data[reg]["tech_max_production_h"].loc[
-                            :, (key, slice(None))
-                        ]
-                        <= 0
-                    )
-                    self.constr.append(
-                        value
-                        - self.sets.data[reg]["tech_min_production_h"].loc[
-                            :, (key, slice(None))
-                        ]
-                        >= 0
-                    )
-
-    def _constr_prod_annual_overall(self):
-
-        """
-        Defines the upper and lower limit for the aggregated annual production 
-        of the technologies over all the regions
-        """
-
-        self.production_overall = _calc_production_overall(
-            self.sets.glob_mapping["Technologies_glob"],
-            self.sets.regions,
-            self.sets.main_years,
-            self.sets.Technologies,
-            self.production_annual,
-        )
-
-        for tech, value in self.production_overall.items():
-
-            self.constr.append(
-                value - self.sets.global_data["global_min_production"].loc[:, tech] >= 0
-            )
-            self.constr.append(
-                value - self.sets.global_data["global_max_production"].loc[:, tech] <= 0
-            )
-
-    def _constr_emission_cap(self):
-
-        """
-        Defines the CO2 emission cap within each region and over all the regions
-        """
-        self.regional_emission = {}
-        self.global_emission = np.zeros(
-            (len(self.sets.main_years) * len(self.sets.time_steps), 1)
-        )
-        for reg in self.sets.regions:
-
-            self.regional_emission[reg] = np.zeros(
-                (len(self.sets.main_years) * len(self.sets.time_steps), 1)
-            )
-
-            for key, value in self.CO2_equivalent[reg].items():
-
-                self.regional_emission[reg] += cp.sum(value, axis=1)
-
-                emission_cap = self.sets.data[reg]["emission_cap_annual"].values
-
-                emission_cap.shape = self.regional_emission[reg].shape
-
-            self.global_emission += self.regional_emission[reg]
-
-            self.constr.append(emission_cap - self.regional_emission[reg] >= 0)
-
-        if len(self.sets.regions) > 1:
-
-            global_emission_cap = self.sets.global_data[
-                "global_emission_cap_annual"
-            ].values
-            global_emission_cap.shape = self.global_emission.shape
-
-            self.constr.append(global_emission_cap - self.global_emission >= 0)
-
-    def _constr_storage_max_min_charge(self):
-
-        """
-        Defines the maximum and minumum alllowed storage state of charge in each
-        timestep of the year based on the total nominal capacity and the minimum
-        state of charge factor
-        """
-        for reg in get_regions_with_storage(self.sets):
-
-            for indx, year in enumerate(self.sets.main_years):
-
-                self.constr.append(
-                    self.totalcapacity[reg]["Storage"][indx : indx + 1, :]
-                    - self.storage_SOC[reg][
-                        indx
-                        * len(self.sets.time_steps) : (indx + 1)
-                        * len(self.sets.time_steps),
-                        :,
-                    ]
-                    >= 0
-                )
-
-                self.constr.append(
-                    self.storage_SOC[reg][
-                        indx
-                        * len(self.sets.time_steps) : (indx + 1)
-                        * len(self.sets.time_steps),
-                        :,
-                    ]
-                    - cp.multiply(
-                        self.totalcapacity[reg]["Storage"][indx : indx + 1, :],
-                        self.sets.data[reg]["storage_min_SOC"].values[
-                            indx : indx + 1, :
-                        ],
-                    )
-                    >= 0
-                )
-
-    def _constr_storage_max_flow_in_out(self):
-
-        """
-        Defines the maximum and minimum allowed storage inflow and outflow in each
-        hour of the year based on the total capacity, the capacity factor and
-        the storage charge and discharge time 
-        """
-
-        for reg in get_regions_with_storage(self.sets):
-
-            for indx, year in enumerate(self.sets.main_years):
-
-                max_storage_flow_in = storage_max_flow(
-                    self.totalcapacity[reg]["Storage"][indx : indx + 1, :],
-                    self.sets.data[reg]["storage_charge_time"].values,
-                    self.sets.data[reg]["tech_capacity_factor"]["Storage"].values[
-                        indx : indx + 1, :
-                    ],
-                    self.timeslice_fraction,
-                )
-
-                max_storage_flow_out = storage_max_flow(
-                    self.totalcapacity[reg]["Storage"][indx : indx + 1, :],
-                    self.sets.data[reg]["storage_discharge_time"].values,
-                    self.sets.data[reg]["tech_capacity_factor"]["Storage"].values[
-                        indx : indx + 1, :
-                    ],
-                    self.timeslice_fraction,
-                )
-
-                self.constr.append(
-                    max_storage_flow_in
-                    - self.variables["usebyTechnology"][reg]["Storage"][
-                        indx
-                        * len(self.sets.time_steps) : (indx + 1)
-                        * len(self.sets.time_steps),
-                        :,
-                    ]
-                    >= 0
-                )
-
-                self.constr.append(
-                    max_storage_flow_out
-                    - self.variables["productionbyTechnology"][reg]["Storage"][
-                        indx
-                        * len(self.sets.time_steps) : (indx + 1)
-                        * len(self.sets.time_steps),
-                        :,
-                    ]
-                    >= 0
-                )
+        self._minimise(self.global_emission_objective, self.constr,
+                       "run_MinEm: the least-emission run", verbosity, solver, **kwargs)
+        min_emissions = float(np.ravel(self.global_emission_objective.value)[0])
+        print(f"Minimum cumulative emissions value: {min_emissions}")
+
+        self._minimise(self.global_objective,
+                       self.constr + [self.vars.tot_emissions <= emission_bound(min_emissions)],
+                       "run_MinEm: the least-cost run at minimum emissions",
+                       verbosity, solver, **kwargs)
+        return self._results()
 
     def _set_regional_objective_planning(self):
 
@@ -1327,104 +294,142 @@ class BuildModel:
         Calculates the regional objective function in the planning mode
         """
 
-        self.totalcost_allregions = np.zeros((len(self.sets.main_years), 1))
+        self.totalcost_allregions = np.zeros((len(self.model_data.settings.years), 1))
         self.inv_allregions = 0
-        years = -1 * np.arange(len(self.sets.main_years))
+        years = -1 * np.arange(len(self.model_data.settings.years))
 
-        for reg in self.sets.regions:
+        for reg in self.model_data.settings.regions:
 
-            totalcost_regional = np.zeros((len(self.sets.main_years), 1))
+            totalcost_regional = np.zeros((len(self.model_data.settings.years), 1))
 
-            for ctgry in self.sets.Technologies[reg].keys():
+            for ctgry in self.model_data.settings.technologies[reg].keys():
 
                 if ctgry != "Demand":
 
-                    totalcost_regional += cp.sum(
-                        self.cost_inv_tax[reg][ctgry]
-                        - self.cost_inv_sub[reg][ctgry]
-                        + self.cost_fix[reg][ctgry]
-                        + self.cost_fix_tax[reg][ctgry]
-                        - self.cost_fix_sub[reg][ctgry]
-                        + self.cost_variable[reg][ctgry]
-                        + self.cost_decom[reg][ctgry]
-                        - self.salvage_inv[reg][ctgry],
+                    totalcost_regional = totalcost_regional + cp.sum(
+                        self.vars.cost_inv_tax[reg][ctgry]
+                        - self.vars.cost_inv_sub[reg][ctgry]
+                        + self.vars.cost_fix[reg][ctgry]
+                        + self.vars.cost_fix_tax[reg][ctgry]
+                        - self.vars.cost_fix_sub[reg][ctgry]
+                        + self.vars.cost_variable[reg][ctgry]
+                        + self.vars.cost_decom[reg][ctgry]
+                        - self.vars.salvage_inv[reg][ctgry],
                         axis=1,
                     )
 
-                    self.inv_allregions += self.cost_inv_fvalue[reg][ctgry]
+                    self.inv_allregions = self.inv_allregions + self.vars.cost_inv_fvalue[reg][ctgry]
 
                     if ctgry != "Transmission" and ctgry != "Storage":
-
-                        totalcost_regional += cp.sum(
-                            self.emission_cost[reg][ctgry], axis=1
-                        )
+                        for emission_type in get_emission_types(self.model_data.settings.global_settings):
+                            totalcost_regional = totalcost_regional + cp.sum(
+                                self.vars.emission_cost_by_region[reg][emission_type][ctgry], axis=1
+                            )
+            for carr in self.vars.unmetdemandbycarrier[reg].keys():
+                            
+                totalcost_regional = totalcost_regional + cp.sum(self.vars.cost_unmet_demand[reg][carr],axis=1)                
 
             discount_factor = (
-                1 + self.sets.data[reg]["discount_rate"]["Annual Discount Rate"].values
+                1 + self.model_data.regional_parameters[reg]["discount_rate"]["Annual Discount Rate"].values
             )
 
             totalcost_regional_discounted = cp.multiply(
                 totalcost_regional, np.power(discount_factor, years)
             )
-            self.totalcost_allregions += totalcost_regional_discounted
-
+            self.totalcost_allregions = self.totalcost_allregions + totalcost_regional_discounted
+            
+    def _set_regional_emission_objective(self):
+        """
+        Calculates the regional emission objective function in the planning mode
+        """
+        self.totalemission_allregions = np.zeros((len(self.model_data.settings.years), 1))
+        
+        for reg in self.model_data.settings.regions:
+            
+            totalemission_regional = np.zeros((len(self.model_data.settings.years), 1))
+            
+            for emission_type in get_emission_types(self.model_data.settings.global_settings):
+                
+                totalemission_regional_by_type = np.zeros((len(self.model_data.settings.years), 1))
+                
+                for ctgry in self.model_data.settings.technologies[reg].keys():
+                    
+                    # if ctgry != "Demand" and ctgry != "Transmission":
+                    if ctgry != "Demand" and ctgry != "Transmission" and ctgry != "Storage":
+                        
+                        totalemission_regional_by_type = totalemission_regional_by_type + cp.sum(
+                            self.vars.emission_by_region[reg][emission_type][ctgry], axis=1
+                        )
+                        
+                totalemission_regional = totalemission_regional + totalemission_regional_by_type
+                
+            self.totalemission_allregions = self.totalemission_allregions + totalemission_regional
+            
     def _set_regional_objective_operation(self):
 
         """
         Calculates the regional objective function in the operation mode
         """
         self.totalcost_allregions = 0
-        for reg in self.sets.regions:
+        for reg in self.model_data.settings.regions:
 
             totalcost_regional = 0
 
-            for ctgry in self.sets.Technologies[reg].keys():
+            for ctgry in self.model_data.settings.technologies[reg].keys():
 
                 if ctgry != "Demand":
 
-                    totalcost_regional += cp.sum(
-                        self.cost_fix[reg][ctgry]
-                        + self.cost_fix_tax[reg][ctgry]
-                        - self.cost_fix_sub[reg][ctgry]
-                        + self.cost_variable[reg][ctgry]
+                    totalcost_regional = totalcost_regional + cp.sum(
+                        self.vars.cost_fix[reg][ctgry]
+                        + self.vars.cost_fix_tax[reg][ctgry]
+                        - self.vars.cost_fix_sub[reg][ctgry]
+                        + self.vars.cost_variable[reg][ctgry]
                     )
 
                     if ctgry != "Transmission" and ctgry != "Storage":
+                        for emission_type in get_emission_types(self.model_data.settings.global_settings):
+                            totalcost_regional = totalcost_regional + cp.sum(
+                                self.vars.emission_cost_by_region[reg][emission_type][ctgry], axis=1
+                            )
+                            
+            for carr in self.vars.unmetdemandbycarrier[reg].keys():
+                            
+                totalcost_regional = totalcost_regional + cp.sum(self.vars.cost_unmet_demand[reg][carr],axis=1) 
 
-                        totalcost_regional += cp.sum(
-                            self.emission_cost[reg][ctgry], axis=1
-                        )
-
-            self.totalcost_allregions += totalcost_regional
+            self.totalcost_allregions = self.totalcost_allregions + totalcost_regional
 
     def _set_lines_objective_planning(self):
 
         """
-        Calculates the objective function of the inter-regional links in the 
+        Calculates the objective function of the inter-regional links in the
         planning mode
         """
 
-        years = -1 * np.arange(len(self.sets.main_years))
-        self.totalcost_lines = np.zeros((len(self.sets.main_years), 1))
+        years = -1 * np.arange(len(self.model_data.settings.years))
+        self.totalcost_lines = np.zeros((len(self.model_data.settings.years), 1))
 
-        for line in self.sets.lines_list:
+        # Investments enter as annuities (inv_lines, already discounted) and
+        # the salvage value is subtracted, as for technologies.
+        self.inv_lines = 0
+        for line in self.model_data.settings.lines_list:
 
-            self.totalcost_lines += cp.sum(
-                self.cost_inv_line[line]
-                + self.cost_fix_line[line]
-                + self.cost_decom_line[line],
+            self.totalcost_lines = self.totalcost_lines + cp.sum(
+                self.vars.cost_fix_line[line]
+                + self.vars.cost_decom_line[line]
+                - self.vars.salvage_inv_line[line],
                 axis=1,
             )
+            self.inv_lines = self.inv_lines + self.vars.cost_inv_line_fvalue[line]
 
-        for reg in self.sets.regions:
+        for reg in self.model_data.settings.regions:
 
-            for key, value in self.cost_variable_line[reg].items():
+            for key, value in self.vars.cost_variable_line[reg].items():
 
-                self.totalcost_lines += cp.sum(value, axis=1)
+                self.totalcost_lines = self.totalcost_lines + cp.sum(value, axis=1)
 
         discount_factor_global = (
             1
-            + self.sets.global_data["global_discount_rate"][
+            + self.model_data.global_parameters["global_discount_rate"][
                 "Annual Discount Rate"
             ].values
         )
@@ -1436,35 +441,33 @@ class BuildModel:
     def _set_lines_objective_operation(self):
 
         """
-        Calculates the objective function of the inter-regional links in the 
+        Calculates the objective function of the inter-regional links in the
         operation mode
         """
 
-        self.totalcost_lines = np.zeros((len(self.sets.main_years), 1))
+        self.totalcost_lines = 0
 
-        for line in self.sets.lines_list:
+        for line in self.model_data.settings.lines_list:
 
-            self.totalcost_lines += cp.sum(self.cost_fix_line[line], axis=1)
+            self.totalcost_lines = self.totalcost_lines + cp.sum(self.vars.cost_fix_line[line], axis=1)
 
-        for reg in self.sets.regions:
+        for reg in self.model_data.settings.regions:
 
-            for key, value in self.cost_variable_line[reg].items():
+            for key, value in self.vars.cost_variable_line[reg].items():
 
-                self.totalcost_lines += cp.sum(value, axis=1)
+                self.totalcost_lines = self.totalcost_lines + cp.sum(value, axis=1)
 
     def _set_final_objective_singlenode(self):
 
         """
         Calculates the overall objective function in a single-node model
         """
-
-        if self.sets.mode == "Planning":
-
+        if self.model_data.settings.mode == ModelMode.Planning:
             self.global_objective = (
                 cp.sum(self.totalcost_allregions) + self.inv_allregions
             )
 
-        elif self.sets.mode == "Operation":
+        elif self.model_data.settings.mode == ModelMode.Operation:
 
             self.global_objective = self.totalcost_allregions
 
@@ -1476,13 +479,26 @@ class BuildModel:
         model
         """
 
-        if self.sets.mode == "Planning":
+        if self.model_data.settings.mode == ModelMode.Planning:
 
             self.global_objective = (
                 cp.sum(self.totalcost_lines_discounted + self.totalcost_allregions)
                 + self.inv_allregions
+                + self.inv_lines
             )
 
-        elif self.sets.mode == "Operation":
+        elif self.model_data.settings.mode == ModelMode.Operation:
 
             self.global_objective = self.totalcost_allregions + self.totalcost_lines
+            
+    def _set_final_emission_objective(self):
+
+        """
+        Calculates the overall emission objective function 
+        """
+        if self.model_data.settings.mode == ModelMode.Planning:
+            self.global_emission_objective = cp.sum(self.totalemission_allregions)
+
+        elif self.model_data.settings.mode == ModelMode.Operation:
+
+            self.global_emission_objective = cp.sum(self.totalemission_allregions)

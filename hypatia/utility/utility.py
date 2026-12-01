@@ -8,6 +8,21 @@ import cvxpy as cp
 import numpy as np
 import pandas as pd
 
+CAPACITY_GROUP_SHEETS = {
+    "capacity_group_membership": {
+        "sheet_name": "Capacity_group_membership",
+        "columns": ["Group", "Technology"],
+    },
+    "group_max_newcap": {
+        "sheet_name": "Max_newcap_group",
+        "columns": ["Group", "Year", "Max_newcap"],
+    },
+    "group_maxtotcap": {
+        "sheet_name": "Max_totalcap_group",
+        "columns": ["Group", "Year", "Max_totalcap"],
+    },
+}
+
 
 def stack(a, b, axis=0):
 
@@ -19,19 +34,18 @@ def stack(a, b, axis=0):
         return cp.vstack([a, b])
     elif axis == 1:
         return cp.hstack([a, b])
-
-
+     
 def newcap_accumulated(newcap, techs, main_years, tlft):
 
     """
-    Calculates the accumulated new capacity of each technology in each 
+    Calculates the accumulated new capacity of each technology in each
     year of the model horizon based on the useful technical lifetime
     """
 
     index = pd.MultiIndex.from_product([techs, main_years])
     exist = pd.DataFrame(0, index=index, columns=index)
 
-    newcap_reshape = cp.reshape(newcap, (len(main_years) * len(techs), 1))
+    newcap_reshape = cp.reshape(newcap, (len(main_years) * len(techs), 1), order="F")
 
     for tech in techs:
         for year in main_years:
@@ -42,19 +56,17 @@ def newcap_accumulated(newcap, techs, main_years, tlft):
                 if age >= 0 and age < tlft[tech].values:
 
                     exist.loc[(tech, year), (tech, year0)] = 1
-
+    
     accumulated_newcap_reshape = exist.values @ newcap_reshape
-    accumulated_newcap = cp.reshape(accumulated_newcap_reshape, newcap.shape)
+    accumulated_newcap = cp.reshape(accumulated_newcap_reshape, newcap.shape, order="F")  
+
 
     return accumulated_newcap
 
-
-def _calc_variable_overall(
-    glob_technologies, regions, main_years, technologies, variable
-):
+def _calc_variable_overall(glob_technologies, regions, main_years, technologies, variable):
 
     """
-    Calculates the aggregated annual total or new capacity of each technology 
+    Calculates the aggregated annual total or new capacity of each technology
     over all the regions
     """
 
@@ -70,49 +82,62 @@ def _calc_variable_overall(
 
                 if tech in value:
 
-                    variable_overall[tech] += variable[reg][key][:, value.index(tech)]
+                    variable_overall[tech] = variable_overall[tech] + variable[reg][key][:, value.index(tech)]
 
     return variable_overall
 
 
-def _calc_production_overall(
-    glob_technologies, regions, main_years, technologies, variable
-):
+def capacity_group_membership_to_dict(capacity_group_membership):
 
     """
-    Calculates the aggregated annual production of each technology 
-    over all the regions
+    Converts the long-form capacity group membership table into a mapping
+    from group name to the ordered list of member technologies.
     """
 
-    production_overall = {}
-    for tech in list(
-        glob_technologies.loc[
-            (glob_technologies["Tech_category"] != "Demand")
-            & (glob_technologies["Tech_category"] != "Storage")
-        ]["Technology"]
-    ):
-        production_overall[tech] = np.zeros((len(main_years), 1))
-        for reg in regions:
-            for key, value in technologies[reg].items():
+    if capacity_group_membership is None or capacity_group_membership.empty:
+        return {}
 
-                if tech in value:
+    membership = capacity_group_membership.drop_duplicates(
+        subset=["Group", "Technology"]
+    )
 
-                    production_overall[tech] += variable[reg][key][:, value.index(tech)]
+    return (
+        membership.groupby("Group", sort=False)["Technology"]
+        .apply(list)
+        .to_dict()
+    )
 
-    return production_overall
+
+def capacity_group_limits_to_wide(capacity_group_limits, years, value_column):
+
+    """
+    Pivots a long-form group limit table to a year x group wide table.
+    """
+
+    if capacity_group_limits is None or capacity_group_limits.empty:
+        return pd.DataFrame(index=pd.Index(years, name="Years"))
+
+    wide_limits = capacity_group_limits.pivot(
+        index="Year",
+        columns="Group",
+        values=value_column,
+    )
+
+    return wide_limits.reindex(index=years)
+
 
 
 def line_newcap_accumulated(line_newcap, carriers, main_years, line_tlft):
 
     """
-    Calculates the accumulated new capacity of each inter-regional link in each 
+    Calculates the accumulated new capacity of each inter-regional link in each
     year the model horizon based on the useful technical lifetime
     """
 
     index_line = pd.MultiIndex.from_product([carriers, main_years])
     exist_line = pd.DataFrame(0, index=index_line, columns=index_line)
 
-    line_newcap_reshape = cp.reshape(line_newcap, (len(main_years) * len(carriers), 1))
+    line_newcap_reshape = cp.reshape(line_newcap, (len(main_years) * len(carriers), 1), order="F")
 
     for carrier in carriers:
         for year in main_years:
@@ -127,70 +152,49 @@ def line_newcap_accumulated(line_newcap, carriers, main_years, line_tlft):
     line_newacp_accumulated_reshape = exist_line.values @ line_newcap_reshape
 
     line_newcap_accumulated = cp.reshape(
-        line_newacp_accumulated_reshape, line_newcap.shape
+        line_newacp_accumulated_reshape, line_newcap.shape, order="F"
     )
 
     return line_newcap_accumulated
 
-
-def decomcap(newcap, techs, main_years, tlft):
-
+def _decommissioned(newcap, names, main_years, lifetimes):
     """
-    Calculates the annual decomissioned capacity of each technology in each
-    year of the time horizon based on life time of the new capacities 
-    installed in the vintage years
+    Capacity retiring in each year: what was installed `lifetime` years before,
+    for capacity whose retirement falls inside the time horizon.
+
+    newcap has one row per year and one column per name (technology or
+    carrier); lifetimes is a one-row table with one column per name.
     """
-    index = pd.MultiIndex.from_product([techs, main_years])
+    names = list(names)
+    index = pd.MultiIndex.from_product([names, main_years])
     decom_matrix = pd.DataFrame(0, index=index, columns=index)
-    newcap_reshape = cp.reshape(newcap, (len(main_years) * len(techs), 1))
+    newcap_reshape = cp.reshape(newcap, (len(main_years) * len(names), 1), order="F")
 
-    for tech in techs:
+    for name in names:
+        lifetime = int(lifetimes[name].iloc[0])
         for indx, year in enumerate(main_years):
-
-            try:
-
-                decom_matrix.loc[
-                    (tech, main_years[int(indx + tlft[tech].values)]), (tech, year)
-                ] = 1
-
-            except:
-                pass
+            retirement = indx + lifetime
+            if 0 <= retirement < len(main_years):
+                decom_matrix.loc[(name, main_years[retirement]), (name, year)] = 1
 
     decomcap_reshape = decom_matrix.values @ newcap_reshape
-    decomcap = cp.reshape(decomcap_reshape, newcap.shape)
-    return decomcap
+    return cp.reshape(decomcap_reshape, newcap.shape, order="F")
+
+
+def decomcap(newcap, techs, main_years, tlft):
+    """Annual decommissioned capacity of each technology (see _decommissioned)."""
+    return _decommissioned(newcap, techs, main_years, tlft)
 
 
 def line_decomcap(line_newcap, carriers, main_years, line_tlft):
+    """Annual decommissioned capacity of each carrier of an inter-regional line
+    (see _decommissioned).
 
+    Until October 2026 this function hid a TypeError behind a bare "except:
+    pass" (a list was indexed with a pandas Series), so line decommissioning
+    was always zero.
     """
-    Calculates the annual decomissioned capacity of each inter-regional link in each
-    year of the time horizon based on life time of the new capacities 
-    installed in the vintage years
-    """
-
-    index_line = pd.MultiIndex.from_product([carriers, main_years])
-    decom_matrix_line = pd.DataFrame(0, index=index_line, columns=index_line)
-    line_newcap_reshape = cp.reshape(line_newcap, (len(main_years) * len(carriers), 1))
-
-    for carrier in carriers:
-        for year in main_years:
-
-            try:
-                decom_matrix_line.loc[
-                    (carrier, main_years[main_years.index(year) + line_tlft[carrier]]),
-                    (carrier, year),
-                ] = 1
-
-            except:
-                pass
-    line_decomcap_reshape = decom_matrix_line.values @ line_newcap_reshape
-    line_decomcap = cp.reshape(line_decomcap_reshape, line_newcap.shape)
-    return line_decomcap
-
-
-# annual undiscounted investmnests and their related taxes and subsidies
-
+    return _decommissioned(line_newcap, carriers, main_years, line_tlft)
 
 def invcosts(inv, newcap, inv_tax, inv_sub):
 
@@ -206,7 +210,6 @@ def invcosts(inv, newcap, inv_tax, inv_sub):
     cost_inv_sub = cp.multiply(specific_inv_sub, newcap)
 
     return cost_inv, cost_inv_tax, cost_inv_sub
-
 
 def invcosts_annuity(
     cost_inv_present,
@@ -248,19 +251,17 @@ def invcosts_annuity(
                     * depreciation.loc["Depreciation_rate", tech]
                 )
 
-                inv_fvalue_annual_discounted += annuity * (
+                inv_fvalue_annual_discounted = inv_fvalue_annual_discounted + annuity * (
                     1 + discount_rate.loc[year, "Annual Discount Rate"]
                 ) ** (-future_year)
 
-            inv_fvalue_discounted += inv_fvalue_annual_discounted
+            inv_fvalue_discounted = inv_fvalue_discounted + inv_fvalue_annual_discounted
 
-        inv_fvalue_total += inv_fvalue_discounted
+        inv_fvalue_total = inv_fvalue_total + inv_fvalue_discounted
 
     return inv_fvalue_total
 
-
 # annual undiscounted fixed O&M costs and their related taxes and subsidies
-
 
 def fixcosts(fix, totalcap, fix_tax, fix_sub):
 
@@ -277,7 +278,6 @@ def fixcosts(fix, totalcap, fix_tax, fix_sub):
 
     return cost_fix, cost_fix_tax, cost_fix_sub
 
-
 def varcost(specific_varcost, activity, time_step):
 
     """
@@ -290,7 +290,6 @@ def varcost(specific_varcost, activity, time_step):
     variablecost = cp.multiply(specific_varcost_reshape.values, activity)
 
     return variablecost
-
 
 def available_resource_prod(
     totalcap, capacity_factor, timeslice_fraction, annualprod_per_unitcapacity
@@ -306,12 +305,12 @@ def available_resource_prod(
 
     return annual_prod_per_timslice
 
-
 def annual_activity(activity, main_years, timeslices):
 
     """
     Calculates the annual production from the prodution defined on timeslices
     """
+    
     activity_annual = cp.sum(activity[0 : len(timeslices), :], axis=0, keepdims=True)
 
     for indx, year in enumerate(main_years[1:]):
@@ -324,7 +323,6 @@ def annual_activity(activity, main_years, timeslices):
         activity_annual = stack(activity_annual, activity_annual_rest)
 
     return activity_annual
-
 
 def line_varcost(
     specific_varcost, line_import, regions, main_years, time_slices, lines_list
@@ -344,17 +342,12 @@ def line_varcost(
 
             line_import_anunual = annual_activity(value, main_years, time_slices)
 
-            if "{}-{}".format(reg, key) in lines_list:
-
-                specific_varcost_line = specific_varcost.loc[
-                    :, "{}-{}".format(reg, key)
-                ]
-
-            elif "{}-{}".format(reg, key) in lines_list:
-
-                specific_varcost_line = specific_varcost.loc[
-                    :, "{}-{}".format(key, reg)
-                ]
+            # Lines are named after their regions in alphabetical order, so the
+            # line between reg and key is either "reg-key" or "key-reg".
+            line = "{}-{}".format(reg, key)
+            if line not in lines_list:
+                line = "{}-{}".format(key, reg)
+            specific_varcost_line = specific_varcost.loc[:, line]
 
             variablecost_line_regional[key] = cp.multiply(
                 specific_varcost_line, line_import_anunual
@@ -364,20 +357,19 @@ def line_varcost(
 
     return variablecost_line
 
-
 def salvage_factor(
     main_years, technologies, tlft, interest_rate, discount_rate, economiclife
 ):
 
     """
     Calculates the salvage factor of the investment cost for the capacities
-    that remain after the end of the time horizon to avoid the end of the horizon 
+    that remain after the end of the time horizon to avoid the end of the horizon
     effect
     """
 
-    salvage_factor_0 = pd.DataFrame(0, index=main_years, columns=technologies)
+    salvage_factor_0 = pd.DataFrame(0.0, index=main_years, columns=technologies)
 
-    rates_factor = pd.DataFrame(0, index=main_years, columns=technologies)
+    rates_factor = pd.DataFrame(0.0, index=main_years, columns=technologies)
 
     EOH = len(main_years) - 1
 
@@ -391,7 +383,9 @@ def salvage_factor(
             1 - 1 / ((1 + discount_rate.values) ** economiclife[tech].values)
         ) / (1 - 1 / (1 + discount_rate.values))
 
-        rates_factor.loc[:, tech] = technical_factor * social_factor
+        # The product is a column, shape (n_years, 1); a column of a DataFrame
+        # takes a 1-D array (pandas 2 warns, and will raise, on the 2-D one).
+        rates_factor.loc[:, tech] = (technical_factor * social_factor).ravel()
 
         for indx, year in enumerate(main_years):
 
@@ -411,12 +405,12 @@ def salvage_factor(
 
     return salvage_factor_mod
 
-
-def storage_state_of_charge(initial_storage, flow_in, flow_out, main_years, time_steps,charge_efficiency,discharge_efficiency):
-
+def storage_state_of_charge(flow_in, flow_out, main_years, time_steps, ts_per_cycle_df, charge_efficiency,discharge_efficiency):
+    
     """
     Calculates the state of charge of the storage 
     """
+
     charge_efficiency_reshape = pd.concat(
     [charge_efficiency]
     * len(time_steps)
@@ -427,15 +421,68 @@ def storage_state_of_charge(initial_storage, flow_in, flow_out, main_years, time
     * len(time_steps)
     ).sort_index()
 
-    initial_storage_concat = pd.concat(
-        [initial_storage] * len(time_steps) * len(main_years)
-    )
-
-    state_of_charge = cp.multiply(cp.cumsum(flow_in),charge_efficiency_reshape) + initial_storage_concat - \
-        cp.multiply(cp.cumsum(flow_out),(np.ones((discharge_efficiency_reshape.shape))/discharge_efficiency_reshape.values))
-
-    return state_of_charge
-
+    ts_per_cycle = ts_per_cycle_df.iloc[0,0]
+    # Get the number of cycles included in one-year timesteps
+    float_cycles_per_year = len(time_steps) / ts_per_cycle
+    # Check if the number of timesteps per cycle is coherent
+    if float_cycles_per_year.is_integer():
+        cycles_per_year = int(float_cycles_per_year)
+        ts_per_cycle = int(ts_per_cycle)
+    else:
+        raise ValueError("cycles_per_year is not an integer. Check the storage cycle duration in the input file.")
+    
+    state_of_charge = (
+        cp.multiply(
+            cp.cumsum(
+                flow_in[
+                    0 : ts_per_cycle, 
+                    :]
+                ),
+            charge_efficiency_reshape.loc[main_years[0],:].iloc[0 : ts_per_cycle]
+            )
+        - cp.multiply(
+            cp.cumsum(
+                flow_out[
+                    0 : ts_per_cycle, 
+                    :]
+                ), 
+            (
+                np.ones(discharge_efficiency_reshape.loc[main_years[0],:].iloc[0 : ts_per_cycle].shape)
+                / discharge_efficiency_reshape.loc[main_years[0],:].iloc[0 : ts_per_cycle].values)
+            )
+        )
+    
+    for y_indx, year in enumerate(main_years):
+        
+        for cycle in range(0, cycles_per_year):
+            
+            if y_indx == 0 and cycle == 0:
+                continue
+            
+            state_of_charge_rest = (
+                cp.multiply(
+                    cp.cumsum(
+                        flow_in[
+                            (y_indx*len(time_steps)) + cycle*ts_per_cycle : (y_indx*len(time_steps)) + (cycle +1)*ts_per_cycle, 
+                            :]
+                        ),
+                    charge_efficiency_reshape.loc[year,:].iloc[cycle*ts_per_cycle : (cycle +1)*ts_per_cycle]
+                    )
+                - cp.multiply(
+                    cp.cumsum(
+                        flow_out[
+                            (y_indx*len(time_steps)) + cycle*ts_per_cycle : (y_indx*len(time_steps)) + (cycle +1)*ts_per_cycle, 
+                            :]
+                        ), 
+                    (
+                        np.ones(discharge_efficiency_reshape.loc[year,:].iloc[cycle*ts_per_cycle : (cycle +1)*ts_per_cycle].shape)
+                        / discharge_efficiency_reshape.loc[year,:].iloc[cycle*ts_per_cycle : (cycle +1)*ts_per_cycle].values)
+                    )
+                )
+            
+            state_of_charge = stack(state_of_charge, state_of_charge_rest)
+             
+    return state_of_charge   
 
 def get_regions_with_storage(sets):
 
@@ -445,10 +492,43 @@ def get_regions_with_storage(sets):
 
     for reg in sets.regions:
 
-        if "Storage" in sets.Technologies[reg]:
+        if "Storage" in sets.technologies[reg]:
 
             yield reg
 
+def get_parameters_from_global_or_regional_file(sets, data, gloal_sheet_name, regional_sheet_name):
+    """
+    Method to get parameters from regional or global input file
+    """
+    input_DataFrame = {}
+    if sets.multi_node:
+        input_DataFrame = data.global_parameters[gloal_sheet_name]
+    else:
+        for reg in sets.regions:
+            input_DataFrame = data.regional_parameters[reg][regional_sheet_name]
+
+    return input_DataFrame
+
+
+def get_optional_parameter_from_global_or_regional_file(
+    sets,
+    data,
+    global_sheet_name,
+    regional_sheet_name,
+):
+    """
+    Returns an optional parameter table from the global or regional inputs.
+    """
+
+    if sets.multi_node:
+        if data.global_parameters is None:
+            return None
+        return data.global_parameters.get(global_sheet_name)
+
+    for reg in sets.regions:
+        return data.regional_parameters[reg].get(regional_sheet_name)
+
+    return None
 
 def storage_max_flow(
     storage_totalcapacity, time, storage_capacity_factor, timeslice_fraction
@@ -465,3 +545,101 @@ def storage_max_flow(
     max_flow = cp.multiply(storage_capacity_available, timeslice_fraction) * 8760 / time
 
     return max_flow
+
+def shift_new_cap(newcap,techs, toc, years):
+    
+    new_capacity = []
+    for indx, tech in enumerate(techs):
+        shift = cp.reshape(newcap[:-toc.iloc[:,indx].values[0],indx], 
+                            (newcap[:-toc.iloc[:,indx].values[0],indx].shape[0],1), order="F")
+        non_var = np.zeros((toc.iloc[:,indx].values[0],1))
+        new_capacity.append(cp.vstack([non_var,shift]))
+    real_new_capacity_regional =cp.hstack(new_capacity)
+    
+    
+    return real_new_capacity_regional
+
+def shift_new_line_cap(newlinecap,carrier, toc, years):
+    
+    line_new_capacity = []
+    for indx, carr in enumerate(carrier):
+        shift_line = cp.reshape(newlinecap[:-toc.iloc[:,indx].values[0],indx], 
+                            (newlinecap[:-toc.iloc[:,indx].values[0],indx].shape[0],1), order="F")
+        non_var = np.zeros((toc.iloc[:,indx].values[0],1))
+        line_new_capacity.append(cp.vstack([non_var,shift_line]))
+    real_new_line_capacity =cp.hstack(line_new_capacity)
+    
+    
+    return real_new_line_capacity
+
+def _calc_carr_production_overall(
+        glob_carriers, regions, main_years, carriers, variable
+):
+    
+    """
+    Calculates the aggregated annual production of each carrier
+    over all the regions
+    """
+    
+    production_overall = {}
+    for carr in list(
+            glob_carriers["Carrier"]
+    ):
+        production_overall[carr] = np.zeros((len(main_years), 1))
+        for reg in regions:
+            for key in carriers[reg]["Carrier_output"]["Carrier_out"]:
+
+                if carr in [key, ]:
+
+                    production_overall[carr] = production_overall[carr] + variable[reg][key]
+
+    return production_overall
+
+def line_annual_activity(
+    line_activity, regions, main_years, time_slices
+):
+
+    """
+    Calculates the annual line activity
+    """
+
+    line_activity_annual = {}
+
+    for reg in regions:
+
+        line_activity_annual_regional = {}
+
+        for key, value in line_activity[reg].items():
+
+            line_activity_annual_regional[key] = annual_activity(value, main_years, time_slices)
+
+        line_activity_annual[reg] = line_activity_annual_regional
+
+    return line_activity_annual
+
+def unmet_demand_function(
+    unmet_demand, years, timesteps
+):
+
+    """
+    Calculates cost related to the unmet demand
+    """
+        
+    unmet_demand_bycarrier_annual = []
+
+    for year in range(0, len(years)):
+
+        unmet_demand_bycarrier_annual_rest = cp.sum(
+            unmet_demand[(year) * len(timesteps) : (year+1) * len(timesteps)],
+            axis=0,
+            keepdims=True
+        )
+
+        unmet_demand_bycarrier_annual.append(unmet_demand_bycarrier_annual_rest)
+
+    unmet_demand_annual = cp.vstack(unmet_demand_bycarrier_annual)
+
+    return unmet_demand_annual
+
+def get_emission_types(glob_settings):
+    return glob_settings["Emissions"]["Emission"].values

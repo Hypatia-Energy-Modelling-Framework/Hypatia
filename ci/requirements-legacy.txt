@@ -1,0 +1,17 @@
+# Previous model stack (Python 3.10, cvxpy 1.1.18), tested in CI next to the
+# current one so that existing environments keep working during the transition.
+# The JRP Nucleare runs (tag jrp-nucleare-v1) used Python 3.8 with Gurobi 11,
+# an environment this file does not reproduce exactly.
+# To be dropped in a later release.
+cvxpy==1.1.18
+ecos==2.0.14
+osqp==1.1.3
+scs==3.3.1
+numpy==1.22.4
+scipy==1.7.3
+pandas==1.5.3
+openpyxl==3.1.5
+xlsxwriter==1.3.7
+plotly==7.1.0
+ipython==8.39.0
+pytest==9.1.1

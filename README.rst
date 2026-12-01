@@ -1,138 +1,128 @@
-   
-.. image:: https://readthedocs.org/projects/hypatia-py/badge/?version=latest
-    :target: https://hypatia-py.readthedocs.io/en/latest/?badge=latest
-    :alt: Documentation Status
-    
-.. image:: https://img.shields.io/pypi/v/hypatia-py
-    :target: https://pypi.org/project/hypatia-py/
-   
-.. image:: https://badges.gitter.im/Hypatia-py/community.svg
-    :target: https://gitter.im/Hypatia-py/community?utm_source=share-link&utm_medium=link&utm_campaign=share-link
-    :alt: Documentation Status
-    
-.. image:: https://zenodo.org/badge/434963275.svg
-   :target: https://zenodo.org/badge/latestdoi/434963275
-
-********
-Hypatia
-********
-An Operation and Planning Energy System Modelling Framework
-
-
-What is it
------------
-Hypatia is an open source modelling framework written in Python that provides
-a technology-rich basis for optimizing both the operation and planning mode of
-the energy systems in short-term and long-term time horizons. Hypatia is able
-to analyze various energy transition scnerios based on different policies such
-as coal phase out, carbon taxes, renewable incetives and other national and
-international pledges for the possible future energy systems.
-
-Quickstart
-----------
-There are different ways to install hypatia software on your machine. The fastest one is through pip:
-
-In case that you are using pip, it is suggested to create a new environment to avoid conflicts of the other packages.
-To create a new environment, you should use *Anaconda Prompt*:
-
-.. code-block:: bash
-
-    conda create -n hypatia python=3.8
-
-If you create a new environment for hypatia, you need to activate the environment each time you want to use it, by writing
-the following line in *Anaconda Prompt*:
-
-.. code-block:: bash
-
-    conda activate hypatia
-
-After activating the environment, you need to install **CVXPY, version 1.1.18**:
-
-.. code-block:: bash
-
-    conda install -c conda-forge cvxpy=1.1.18 
-
-Then, you can use *pip* to install hypatia as follow:
-
-.. code-block:: bash
-
-    pip install hypatia-py
-    
-If you already installed the package and just need to upgrade it to lastet version, you need to use the following command after activating the environment:
-
-.. code-block:: bash
-
-    pip install --upgrade hypatia-py
-
-Most of the open source solvers that are supported by CVXPY (the optimization library used in Hypatia), will be installed
-automatically with the software. For the commercial solvers, you should follow the specific installation methods. 
-When Hypatia is installed, you can strat to use the embedded examples as a quick start:
-
-.. code-block:: python
-
-    from hypatia import load_example
-
-    # Loading the planning example
-    planning = load_example('Planning')
-
-    # Loading the Operation example
-    operation = load_example('Operation')
-
-    # See the configuration of systems
-    print(planning)
-    print(operation)
-
-    # see the description of systems
-    print(planning.description)
-    print(operation.description)
-
-    # Running models
-    planning.run(solver='glpk')
-
-    # Save the results
-    planning.to_csv(path= '../save/directory')
-
-If you want to see the structure of inputs and how the examples are built, you can download the data files to a specific place in your machine:
-
-.. code-block:: python
-
-    from hypatia import download_example
-
-    # Downloading the Planning example
-    download_example(example='Planning', destination_path='Where/To/Save')
-
-
-Python module requirements
---------------------------
-Some of the key packages that Hypatia relies on are:
-
-#. `Pandas <https://pandas.pydata.org/>`_
-#. `Numpy <https://numpy.org/>`_
-#. `Plotly <https://plotly.com/>`_
-#. `Cvxpy <https://pypi.org/project/cvxpy/>`_ (domain-specific language)
-
-Hypatia supports different **Open Source** and **Commercial** solvers like:
-
-* `CBC <https://projects.coin-or.org/Cbc>`_
-* `GLPK <https://www.gnu.org/software/glpk/>`_
-* `OSQP <https://osqp.org/>`_
-* `ECOS <https://www.embotech.com/ECOS>`_
-* `CVXOPT <http://cvxopt.org/>`_
-* `SCS <https://github.com/cvxgrp/scs>`_
-* `CPLEX <https://www.ibm.com/products/category/business/commerce>`_
-* `GUROBI <https://www.gurobi.com/>`_
-
-
-.. note::
-   * This project is under active development.
-
-
-License
--------
+.. image:: https://github.com/SESAM-Polimi/Hypatia-polimi/actions/workflows/tests.yml/badge.svg
+   :target: https://github.com/SESAM-Polimi/Hypatia-polimi/actions/workflows/tests.yml
+   :alt: Tests
 
 .. image:: https://img.shields.io/badge/License-Apache_2.0-blue.svg
-    :target: https://www.apache.org/licenses/
+   :target: https://www.apache.org/licenses/LICENSE-2.0
+   :alt: Licence: Apache 2.0
 
+.. image:: https://raw.githubusercontent.com/SESAM-Polimi/MARIO/767d2c0e9e42ae0b6acf7c3a1cc379d7bcd367fa/doc/source/_static/images/polimi.svg
+   :width: 200
+   :align: right
 
-This work is licensed under `Apache 2.0 <https://www.apache.org/licenses/>`_
+Hypatia
+=======
 
+Hypatia is an open-source energy system model written in Python. It finds the
+cheapest way to meet the energy demand of one or more regions, either for a
+single year with the installed capacity given (*Operation* mode) or over many
+years, deciding which capacity to build and when (*Planning* mode). It covers
+electricity, heat, fuels and any other energy carrier, the technologies that
+produce, convert, transport and store them, and the lines between regions,
+with any time resolution from one step per year to hourly. Inputs are Excel
+files and the optimisation model is written with `CVXPY <https://www.cvxpy.org>`_.
+
+This repository is the version of Hypatia developed and used by the SESAM
+group of the Department of Energy of Politecnico di Milano, for research on
+national energy scenarios and for teaching.
+
+What it does
+------------
+
+* Least-cost dispatch and capacity expansion, with annuities, salvage value,
+  taxes and subsidies, and lifetimes per technology.
+* Six technology categories: supply, conversion, conversion with several
+  inputs and outputs, transmission, storage and demand.
+* Several regions, with trade of every carrier over lines that have their
+  own capacity, losses and costs.
+* Emission caps and taxes, renewable shares, land use, limits on capacity
+  and production per technology, per region, per group of technologies or
+  for the whole system.
+* Minimisation of emissions, and a series of solutions trading cost against
+  emissions.
+* Optional constraints: variable operating range of combined heat and power
+  plants, ramp limits, minimum output with unit commitment, green hydrogen,
+  storage that cannot charge and discharge at once.
+
+Installation
+------------
+
+Hypatia needs Python 3.10 or later and is tested with Python 3.11.
+
+.. code-block:: bash
+
+   conda create -n hypatia python=3.11
+   conda activate hypatia
+   git clone https://github.com/SESAM-Polimi/Hypatia-polimi.git
+   cd Hypatia-polimi
+   pip install -e .
+
+This installs CVXPY with HiGHS, an open-source solver for linear and
+mixed-integer problems. Gurobi and CPLEX can be used as well if installed.
+
+.. note::
+
+   The package ``hypatia-py`` on PyPI is an earlier release of Hypatia, not
+   this version: install from this repository.
+
+Environments created for earlier versions (Python 3.8, CVXPY 1.1.18) do not
+work with the current code; the documentation explains how to reproduce
+results obtained with them.
+
+A first run
+-----------
+
+.. code-block:: python
+
+   from hypatia import load_example
+
+   model = load_example("Atlantis")
+   model.run(solver="highs")
+   model.to_csv(path="results", postprocessing_module="aggregated")
+
+``available_examples()`` lists the twelve example models, and
+``download_example(name, folder)`` copies one to a folder of your own to
+change it.
+
+The folder ``scripts`` holds two ready-to-run scripts, for a planning and an
+operation model, used in our courses: only their settings at the top need
+changing (see ``scripts/README.md``).
+
+Documentation
+-------------
+
+The documentation is in the ``doc`` folder. It covers installation, how to
+build a model from the Excel files, every input sheet with its unit and
+default, the optional constraints, the results, two tutorials, and the
+complete mathematical formulation, with each equation tied to the code that
+implements it. To build it:
+
+.. code-block:: bash
+
+   pip install -r doc/requirements.txt
+   cd doc
+   sphinx-build -b html source build/html
+
+and open ``doc/build/html/index.html``.
+
+Contributing
+------------
+
+Bug reports and contributions are welcome as issues and pull requests. See
+`CONTRIBUTING.md <CONTRIBUTING.md>`_ for the workflow and the tests every
+change must pass.
+
+Credits
+-------
+
+Hypatia was created at Politecnico di Milano by Negar Namazifard and Mohammad
+Amin Tahavori, under the scientific coordination of Emanuela Colombo, with
+the contribution of EnergyVille (KU Leuven, VITO, imec and UHasselt). The
+original repository is `SESAM-Polimi/hypatia
+<https://github.com/SESAM-Polimi/hypatia>`_. The documentation lists the
+contributors to this version.
+
+Licence
+-------
+
+Apache License 2.0, see `LICENSE <LICENSE>`_.

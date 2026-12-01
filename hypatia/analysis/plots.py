@@ -5,13 +5,17 @@ result visualization of hypatia model
 """
 
 from copy import deepcopy
+import re
 import pandas as pd
 import numpy as np
 from plotly import graph_objs as go
 from plotly.subplots import make_subplots
 import plotly.offline as pltly
+import plotly.graph_objects as go
 from IPython import get_ipython
 from hypatia.analysis.postprocessing import year_slice_index
+import plotly.io as io
+io.renderers.default='browser'
 
 CARS = "Carriers"
 TECHS = "Technologies"
@@ -24,6 +28,28 @@ main_index = {
     CARS_IN: "Carrier_in",
     CARS_OUT: "Carrier_out",
 }
+
+
+def select_period(frame, year_name, start, end):
+    """Rows of an hourly frame between start and end, inclusive.
+
+    start and end are "MM-DD hh:mm:ss" in the year being plotted (the year is
+    added here) or full dates such as "2030-03-01 00:00:00".
+
+    Until October 2026 the strings were passed to pandas as they were:
+    "01-01 00:00:00" is read as 1 January of year 1, which is out of range,
+    so the default dates always failed, and a bare "except:" reported it as
+    "incorrect start or end".
+    """
+    def moment(text):
+        text = str(text)
+        return pd.Timestamp(text if re.match(r"^\d{4}-", text) else f"{year_name}-{text}")
+
+    try:
+        first, last = moment(start), moment(end)
+    except (ValueError, TypeError) as error:
+        raise ValueError(f"incorrect start or end: {start!r}, {end!r} ({error})") from error
+    return frame.loc[first:last]
 
 
 def run_from_jupyter():
@@ -85,9 +111,11 @@ def plot(kind, **properties):
         fig = go.Scatter(**properties)
 
         return fig
+    elif kind == "pie":
+        return go.Pie(**properties)
     else:
         raise ValueError(f"{kind} is not an acceptable kind.")
-
+    
 
 def set_steps(fig, counter, mode):
 
@@ -162,64 +190,60 @@ class Plotter:
 
         self._read_config_file(config)
         self._hourly = hourly_resolution
-
+        
     def _init_from_object(self, results):
         """Extracts the data for plots"""
 
         self.data = deepcopy(results.results)
-        self.regions = deepcopy(results._StrData.regions)
-        self.years = deepcopy(results._StrData.main_years)
-        self.time_fraction = deepcopy(results._StrData.timeslice_fraction)
+        self.regions = deepcopy(results.get_model_data().settings.regions)
+        self.years = deepcopy(results.get_model_data().settings.years)
+        self.time_steps = deepcopy(results.get_model_data().settings.time_steps)
+        self.time_fraction = deepcopy(results.get_model_data().settings.timeslice_fraction)
         self.techs = deepcopy(
-            results._StrData.glob_mapping["Technologies_glob"]["Technology"].tolist()
+            results.get_model_data().settings.global_settings["Technologies_glob"]["Technology"].tolist()
         )
+        # self.regionalsettings = deepcopy(results.get_model_data().settings.regional_settings)
         self.fuels = deepcopy(
-            results._StrData.glob_mapping["Carriers_glob"]["Carrier"].tolist()
+            results.get_model_data().settings.global_settings["Carriers_glob"]["Carrier"].tolist()
         )
         self.emissions = deepcopy(
-            results._StrData.glob_mapping["Emissions"]["Emission"].tolist()
+            results.get_model_data().settings.global_settings["Emissions"]["Emission"].tolist()
         )
+        self.mode = deepcopy(
+            results.get_model_data().settings.mode
+        )
+        self.settings = deepcopy(
+            results.get_model_data().settings
+            )
 
         reformed_sets = {}
-        for region in results._StrData.regions:
+        for region in self.regions:
             reformed_sets[region] = {}
-            for key, value in results._StrData.mapping[region].items():
+            for key, value in results.get_model_data().settings.regional_settings[region].items():
                 reformed_sets[region][key] = value.set_index(
                     [main_index[key]], inplace=False
                 )
         self.sets = reformed_sets
 
         self.glob_mapping = dict(
-            techs=results._StrData.glob_mapping["Technologies_glob"].set_index(
+            techs=results.get_model_data().settings.global_settings["Technologies_glob"].set_index(
                 ["Technology"], inplace=False
             ),
-            fuels=results._StrData.glob_mapping["Carriers_glob"].set_index(
+            fuels=results.get_model_data().settings.global_settings["Carriers_glob"].set_index(
                 ["Carrier"], inplace=False
+            ),
+            years=results.get_model_data().settings.global_settings["Years"].set_index(
+                ["Year"], inplace=False
             ),
         )
 
-        self.mapping = results._StrData.mapping
+        self.mapping = results.get_model_data().settings.regional_settings
 
-        years = results._StrData.main_years
-        _years = results._StrData.glob_mapping["Years"]
+        years = results.get_model_data().settings.years
+        _years = results.get_model_data().settings.global_settings["Years"]
         years = _years[_years["Year"].isin(years)]["Year_name"]
-        time_fraction = results._StrData.time_steps
+        time_fraction = results.get_model_data().settings.time_steps
         year_slice = year_slice_index(years, time_fraction)
-
-        for item in ["tech_residual_cap", "carrier_ratio_in", "carrier_ratio_out"]:
-
-            self.data[item] = {}
-            for reg in self.regions:
-                if item not in results._StrData.data[reg]:
-                    continue
-                if item == "tech_residual_cap":
-                    index = years
-                else:
-                    index = year_slice
-                data = results._StrData.data[reg][item]
-                self.data[item][reg] = pd.DataFrame(
-                    data=data.values, index=index, columns=data.columns
-                )
 
     def _init_from_csv(self, results):
         """Extracts the data from csv files"""
@@ -232,14 +256,24 @@ class Plotter:
     def _read_config_file(self, config):
         """Reads the config file and checks the consistency"""
         configs = {}
-        for sheet in ["Techs", "Fuels", "Regions", "Emissions"]:
-            data = pd.read_excel(io=config, sheet_name=sheet, index_col=0, header=0,)
-
-            if data.isnull().values.any():
-                raise Exception(
-                    f"nans are not acceptable in the config file. sheet_name = {sheet}"
-                )
-            configs[sheet.lower()] = data
+        if self.settings.multi_node:
+            for sheet in ["Techs", "Importexport", "Fuels", "Regions", "Emissions"]:
+                data = pd.read_excel(io=config, sheet_name=sheet, index_col=0, header=0,)
+    
+                if data.isnull().values.any():
+                    raise Exception(
+                        f"nans are not acceptable in the config file. sheet_name = {sheet}"
+                    )
+                configs[sheet.lower()] = data
+        else:
+            for sheet in ["Techs", "Fuels", "Regions", "Emissions"]:
+                data = pd.read_excel(io=config, sheet_name=sheet, index_col=0, header=0,)
+    
+                if data.isnull().values.any():
+                    raise Exception(
+                        f"nans are not acceptable in the config file. sheet_name = {sheet}"
+                    )
+                configs[sheet.lower()] = data
         self.configs = configs
 
     def _take_units(self, _set, item, level):
@@ -285,14 +319,20 @@ class Plotter:
             the mode of plot when more than one region exists in
 
         """
+        
+        indexer_time = pd.MultiIndex.from_product(
+            [self.years, self.time_steps],
+            names=["Years", "Timesteps"],
+        )
+        
         if regions == "all":
             regions = self.regions
 
         fuels = self.configs["fuels"]
         fuels = fuels[fuels["fuel_group"].isin(str2ls(fuel_group))].index
-
+        
         if not len(fuels):
-            raise ValueError("No fuel found for given category .")
+            raise ValueError("No fuel found for given fuel name .")
         unit = self._take_units("fuels", fuels, "fuel_unit")
         fig = go.Figure()
         counter = []
@@ -316,10 +356,10 @@ class Plotter:
                 legends = set()
             if "Demand" in tech_type:
                 for tt, values in (
-                    self.data["demand"][region]
+                    self.data.demand[region]
                     .groupby(level=0, sort=False)
                     .sum()
-                    .iteritems()
+                    .items()
                 ):
                     if tt not in carrier_tech:
                         continue
@@ -338,17 +378,30 @@ class Plotter:
                         ),
                     )
 
-                    legends.add(tt)
-            for category, df in self.data["use_by_tech"][region].items():
+                    legends.add(tt)                 
+            
+            techuse = self.data.technology_use[region]
+
+            for category, df in techuse.items():
+
+                all_columns = self.mapping[region]["Technologies"].loc[self.mapping[region]["Technologies"]["Tech_category"]==category]["Technology"].values
+                columns = self.mapping[region]["Technologies"].loc[self.mapping[region]["Technologies"]["Tech_category"]==category]
+                columns = columns[columns.Technology.isin(carrier_tech)]["Technology"].to_list()
+                
+                if columns != []:
+                    tech_use = pd.DataFrame(df.value, indexer_time, all_columns)
+                    techuse = tech_use.filter(items=columns,axis=1)
+                else:
+                    continue
 
                 if category == "Conversion":
-                    for tt, values in df.groupby(level=0, sort=False).sum().iteritems():
-
+                    
+                    for tt, values in techuse.groupby(level=0, sort=False).sum().items():
                         if tt not in carrier_tech:
                             continue
                         name = self.configs["techs"].loc[tt, "tech_name"]
                         color = self.configs["techs"].loc[tt, "tech_color"]
-
+                        
                         fig.add_trace(
                             plot(
                                 kind=kind,
@@ -364,16 +417,16 @@ class Plotter:
                         legends.add(tt)
                 if category == "Conversion_plus":
 
-                    for tt, values in df.iteritems():
+                    for tt, values in techuse.groupby(level=0, sort=False).sum().items():
 
                         if tt not in carrier_tech:
                             continue
 
-                        ratio = self.data["carrier_ratio_in"][region].loc[
+                        ratio = self.data.carrier_ratio_in[region].loc[
                             :, (tt, slice(None))
                         ]
 
-                        for cols, ratios in ratio.iteritems():
+                        for cols, ratios in ratio.items():
                             if cols[1] in fuels:
 
                                 name = self.configs["techs"].loc[tt, "tech_name"]
@@ -408,7 +461,8 @@ class Plotter:
 
         if kind == "bar":
             layout["barmode"] = "relative"
-        _plotter(fig=fig, layout=layout, path=path)
+        _plotter(fig=fig, layout=layout, path = path)
+        # fig.show()
 
     def plot_new_capacity(
         self,
@@ -443,7 +497,7 @@ class Plotter:
             defines the model of plots in case multiple restions are given
         """
 
-        self._is_allowed("new_capacity")
+        # self._is_allowed("real_new_capacity")
 
         if regions == "all":
             regions = self.regions
@@ -463,13 +517,16 @@ class Plotter:
             if not aggregate:
                 legends = set()
             for tt in tech_type.unique():
-                if tt not in self.data["new_capacity"][region]:
+                if tt not in self.data.real_new_capacity[region]:
                     continue
-                to_plot = self.data["new_capacity"][region][tt]
+                newcap = self.data.real_new_capacity[region][tt]
+                residual = self.data.residual_capacity[region][tt]
+                newcap = pd.DataFrame(newcap.value, residual.index, residual.columns)
 
                 if cummulative:
-                    to_plot = to_plot.cumsum()
-                for t, values in to_plot.iteritems():
+                    newcap = newcap.cumsum()
+                    
+                for t, values in residual.items():
                     if t not in techs:
                         continue
                     name = self.configs["techs"].loc[t, "tech_name"]
@@ -480,7 +537,7 @@ class Plotter:
                             kind=kind,
                             name=name,
                             x=values.index,
-                            y=values.values,
+                            y=newcap[t],
                             marker_color=color,
                             visible=visible(step_index, aggregate),
                             showlegend=False if t in legends else True,
@@ -501,6 +558,7 @@ class Plotter:
         if kind == "bar":
             layout["barmode"] = "relative"
         _plotter(fig=fig, layout=layout, path=path)
+        # fig.show()
 
     def plot_total_capacity(
         self,
@@ -515,7 +573,7 @@ class Plotter:
         """Plots operative total capacity and total decomissioned capacity
 
         .. note::
-            residual capacities are plotted with the same color but with lower opacity
+            residual capacities are plotted with the same color but with lower copacity
 
         Parameters
         ----------
@@ -557,63 +615,19 @@ class Plotter:
             if not aggregate:
                 legends = set()
             for tt in tech_type.unique():
-                if tt not in self.data["total_capacity"][region]:
+                if tt not in self.data.totalcapacity[region]:
                     continue
-                to_plot = self.data["total_capacity"][region][tt]
-                residual = self.data["tech_residual_cap"][region][tt]
-
-                to_plot = to_plot - residual
-
-                for t, values in to_plot.iteritems():
-                    if t not in techs:
-                        continue
-                    name = self.configs["techs"].loc[t, "tech_name"]
-                    color = self.configs["techs"].loc[t, "tech_color"]
-
-                    name = f"{name}: residual capacity"
-
-                    fig.add_trace(
-                        plot(
-                            kind=kind,
-                            name=name,
-                            x=values.index,
-                            y=residual[t],
-                            marker_color=color,
-                            opacity=0.3,
-                            visible=visible(step_index, aggregate),
-                            showlegend=False if t in legends else True,
-                        )
-                    )
-
-                    legends.add(name)
-                for t, values in to_plot.iteritems():
-                    if t not in techs:
-                        continue
-                    name = self.configs["techs"].loc[t, "tech_name"]
-                    color = self.configs["techs"].loc[t, "tech_color"]
-
-                    name = f"{name}: new capacity"
-
-                    fig.add_trace(
-                        plot(
-                            kind=kind,
-                            name=name,
-                            x=values.index,
-                            y=values.values,
-                            marker_color=color,
-                            visible=visible(step_index, aggregate),
-                            showlegend=False if name in legends else True,
-                        )
-                    )
-
-                    legends.add(name)
-                if decom_cap:
-                    to_plot = self.data["decommissioned_capacity"][region][tt].cumsum()
-                    residul_decom = residual.iloc[0, :] - residual
-
-                    for t, values in to_plot.iteritems():
+                
+                residual = self.data.residual_capacity[region][tt]
+                if self.mode.name == "Planning":
+                    totcap = self.data.totalcapacity[region][tt]
+                    totcap = pd.DataFrame(totcap.value, residual.index, residual.columns)
+                    
+                    to_plot = totcap - residual
+                    for t, values in residual.items():
                         if t not in techs:
                             continue
+
                         name = self.configs["techs"].loc[t, "tech_name"]
                         color = self.configs["techs"].loc[t, "tech_color"]
 
@@ -624,16 +638,20 @@ class Plotter:
                                 kind=kind,
                                 name=name,
                                 x=values.index,
-                                y=-residul_decom[t],
+                                y=residual[t],
                                 marker_color=color,
                                 opacity=0.3,
                                 visible=visible(step_index, aggregate),
-                                showlegend=False if name in legends else True,
+                                showlegend=False if t in legends else True,
                             )
                         )
-                    for t, values in to_plot.iteritems():
+
+                        legends.add(name)
+                        
+                    for t, values in residual.items():
                         if t not in techs:
                             continue
+                        
                         name = self.configs["techs"].loc[t, "tech_name"]
                         color = self.configs["techs"].loc[t, "tech_color"]
 
@@ -644,28 +662,112 @@ class Plotter:
                                 kind=kind,
                                 name=name,
                                 x=values.index,
-                                y=-values.values,
+                                y=to_plot[t],
                                 marker_color=color,
-                                opacity=0.5,
                                 visible=visible(step_index, aggregate),
                                 showlegend=False if name in legends else True,
                             )
                         )
 
-                        legends.add(t)
+                        legends.add(name)
+                    if decom_cap:
+                        to_plot = self.data.decommissioned_capacity[region][tt].cumsum()
+                        residul_decom = residual.iloc[0, :] - residual
+
+                        for t, values in to_plot.items():
+                            if t not in techs:
+                                continue
+                            name = self.configs["techs"].loc[t, "tech_name"]
+                            color = self.configs["techs"].loc[t, "tech_color"]
+
+                            name = f"{name}: residual capacity"
+
+                            fig.add_trace(
+                                plot(
+                                    kind=kind,
+                                    name=name,
+                                    x=values.index,
+                                    y=-residul_decom[t],
+                                    marker_color=color,
+                                    opacity=0.3,
+                                    visible=visible(step_index, aggregate),
+                                    showlegend=False if name in legends else True,
+                                )
+                            )
+                        for t, values in to_plot.items():
+                            if t not in techs:
+                                continue
+                            name = self.configs["techs"].loc[t, "tech_name"]
+                            color = self.configs["techs"].loc[t, "tech_color"]
+
+                            name = f"{name}: new capacity"
+
+                            fig.add_trace(
+                                plot(
+                                    kind=kind,
+                                    name=name,
+                                    x=values.index,
+                                    y=-values.values,
+                                    marker_color=color,
+                                    opacity=0.5,
+                                    visible=visible(step_index, aggregate),
+                                    showlegend=False if name in legends else True,
+                                )
+                            )
+
+                            legends.add(name)
+                else:
+                    totcap = residual
+                    totcap = pd.DataFrame(totcap.values, residual.index, residual.columns)
+                    
+                    to_plot = totcap
+                    # xx = []
+                    for t, values in to_plot.items():
+                        if t not in techs:
+                            continue
+                        x = []
+                        name = self.configs["techs"].loc[t, "tech_name"]
+                        color = self.configs["techs"].loc[t, "tech_color"]
+
+                        name = f"{name}"
+                        x.append(name)
+                        fig.add_trace(
+                            plot(
+                                kind=kind,
+                                name=name,
+                                x= x,
+                                y=to_plot[t],
+                                marker_color=color,
+                                visible=visible(step_index, aggregate),
+                                showlegend=False if name in legends else True,
+                            )
+                        )
+
+                        legends.add(name)
+
+                
             counter.append(
                 (self.configs["regions"].loc[region, "region_name"], len(fig.data))
             )
-        layout = {
-            "title": "Total Capacity",
-            "yaxis": {"title": unit},
-            "xaxis": dict(tickmode="array", tickvals=values.index, dtick=1),
-        }
+        
+        if self.mode.name == "Planning":
+            layout = {
+                "title": "Total Capacity",
+                "yaxis": {"title": unit},
+                "xaxis": dict(tickmode="array", tickvals=values.index, dtick=1),
+            }
+        else:
+            layout = {
+                "title": "Total Capacity",
+                "yaxis": {"title": unit},
+                "xaxis": dict(tickmode="array", dtick=1),
+            }
         if not aggregate:
             fig = set_steps(fig, counter, mode)
         if kind == "bar":
             layout["barmode"] = "relative"
         _plotter(fig=fig, layout=layout, path=path)
+        # fig.show()
 
     def plot_prod_by_tech(
         self,
@@ -713,15 +815,20 @@ class Plotter:
             if not aggregate:
                 legends = set()
             for tt in tech_type.unique():
-                if tt not in self.data["production_by_tech"][region]:
+                if tt not in self.data.technology_prod[region]:
                     continue
-                to_plot = (
-                    self.data["production_by_tech"][region][tt]
-                    .groupby(level=0, sort=False)
-                    .sum()
+                techprod = self.data.technology_prod[region][tt]                
+                columns = self.mapping[region]["Technologies"].loc[self.mapping[region]["Technologies"]["Tech_category"]==tt]["Technology"].values
+                
+                indexer_time = pd.MultiIndex.from_product(
+                    [self.years, self.time_steps],
+                    names=["Years", "Timesteps"],
                 )
-
-                for t, values in to_plot.iteritems():
+ 
+                techprod = pd.DataFrame(techprod.value, indexer_time, columns)
+                techprod = techprod.groupby(level=0, sort=False).sum()
+                
+                for t, values in techprod.items():
                     if t not in techs:
                         continue
                     name = self.configs["techs"].loc[t, "tech_name"]
@@ -732,7 +839,7 @@ class Plotter:
                             kind=kind,
                             name=name,
                             x=values.index,
-                            y=values.values,
+                            y=techprod[t],
                             marker_color=color,
                             visible=visible(step_index, aggregate),
                             showlegend=False if t in legends else True,
@@ -743,6 +850,7 @@ class Plotter:
             counter.append(
                 (self.configs["regions"].loc[region, "region_name"], len(fig.data))
             )
+        
         layout = {
             "title": "Production by technology",
             "yaxis": {"title": unit},
@@ -753,6 +861,7 @@ class Plotter:
         if kind == "bar":
             layout["barmode"] = "relative"
         _plotter(fig=fig, layout=layout, path=path)
+        # fig.show()
 
     def plot_fuel_prod_cons(
         self,
@@ -781,7 +890,13 @@ class Plotter:
         trade : boolean
             if True, imports and exports will be considered in production & consumption
         """
-        aggregate = False
+        
+        indexer_time = pd.MultiIndex.from_product(
+            [self.years, self.time_steps],
+            names=["Years", "Timesteps"],
+        )
+        
+        # aggregate = False
         fuels = self.configs["fuels"]
         fuels = fuels[fuels["fuel_group"].isin(str2ls(fuel_group))].index
 
@@ -828,63 +943,67 @@ class Plotter:
             colors = []
             production = pd.Series(dtype="float64")
 
-            for category, df in self.data["production_by_tech"][region].items():
-
+            for category, df in self.data.technology_prod[region].items():
                 if category in ["Transmission", "Storage"]:
                     continue
+                
                 sliced_techs = get_data(
                     self.sets[region]["Technologies"].loc[category, "Technology"]
                 )
-
+                df = pd.DataFrame(df.value, indexer_time, sliced_techs)
                 techs_plt = [i for i in prod_techs if i in sliced_techs]
+                techs_plt = list(set(techs_plt))
 
                 if category == "Conversion_plus":
                     _df = pd.Series(dtype="float64")
-                    for tt, values in df.loc[years, techs_plt].iteritems():
-
+                    for tt, values in df.loc[years, techs_plt].items():
                         activity = values
 
-                        ratio = self.data["carrier_ratio_out"][region].loc[
+                        ratio = self.data.carrier_ratio_out[region].loc[
                             (years, slice(None)), (tt, slice(None))
                         ]
 
                         res = 0
-                        for cols, ratios in ratio.iteritems():
+                        for cols, ratios in ratio.items():
+
                             if cols[1] in fuels:
                                 res += (activity * ratios).sum().sum()
                         _df.loc[tt] = res
-                else:
-                    _df = (
-                        df.groupby(level=0, sort=False)
-                        .sum()
-                        .loc[years, techs_plt]
-                        .sum()
-                    )
-                production = production.append(_df)
 
+                else:
+                    _df = df.filter(items=techs_plt,axis=1).groupby(level=0, sort=False).sum().loc[years, techs_plt].sum()
+
+                # production = production.append(_df)
+                production = pd.concat([production, _df])
                 labels.extend(
                     [self.configs["techs"].loc[tt, "tech_name"] for tt in _df.index]
                 )
                 colors.extend(
                     [self.configs["techs"].loc[tt, "tech_color"] for tt in _df.index]
                 )
+                
+            if trade and not aggregate:
+                for regions in self.configs["regions"].index:
+                    if(regions == region):
+                        continue
+                    
+                    columns = self.glob_mapping["fuels"]["Carr_name"].index
+                    imports = self.data.line_import[region][regions]
+                    imports = pd.DataFrame(imports.value, index = indexer_time, columns = columns)
 
-                if (trade) and ("imports" in self.data):
-                    for key, value in self.data["imports"][region].items():
-                        imports = (
-                            value.groupby(level=0, sort=False)
-                            .sum()
-                            .loc[years, fuels]
-                            .sum()
-                            .sum()
-                        )
-                        production.loc[key] = imports
+                    imports = pd.DataFrame(imports[fuels].values, 
+                                            index = indexer_time, 
+                                            columns = ["Import to " + region + " from " + regions]*len(fuels))
+                    
+                    imports = imports.loc[years].sum(axis=1).sum()
+                    production.loc[regions] = imports
 
-                        labels.append(
-                            "import from "
-                            + self.configs["regions"].loc[key, "region_name"]
-                        )
-                        colors.append(self.configs["regions"].loc[key, "region_color"])
+                    labels.append(
+                        "Import from "
+                        + self.configs["regions"].loc[regions, "region_name"]
+                    )
+                    colors.append(self.configs["regions"].loc[regions, "region_color"])
+      
             fig.add_trace(
                 go.Pie(
                     values=production.values,
@@ -910,42 +1029,48 @@ class Plotter:
 
             if "Demand" in tech_type:
                 for tt, values in (
-                    self.data["demand"][region]
+                    self.data.demand[region]
                     .groupby(level=0, sort=False)
                     .sum()
-                    .iteritems()
+                    .items()
                 ):
                     if tt not in carrier_tech:
                         continue
                     labels.append(self.configs["techs"].loc[tt, "tech_name"])
                     colors.append(self.configs["techs"].loc[tt, "tech_color"])
                     consumption.loc[tt] = values.loc[years].sum()
-            if (trade) and ("exports" in self.data):
-                for key, value in self.data["exports"][region].items():
-                    exports = (
-                        value.groupby(level=0, sort=False)
-                        .sum()
-                        .loc[years, fuels]
-                        .sum()
-                        .sum()
-                    )
-                    consumption.loc[key] = exports
+                    
+            if trade and not aggregate:
+                for regions in self.configs["regions"].index:
+                    if(regions == region):
+                        continue
+                    
+                    columns = self.glob_mapping["fuels"]["Carr_name"].index
+                    exports = self.data.line_export[region][regions]
+                    exports = pd.DataFrame(exports.value, index = indexer_time, columns = columns)
+
+                    exports = pd.DataFrame(exports[fuels].values,
+                                           index = indexer_time, 
+                                           columns = ["Export from " + region + " to " + regions]*len(fuels))
+                    
+                    exports = exports.loc[years].sum(axis=1).sum()
+                    consumption.loc[regions] = exports
 
                     labels.append(
-                        "export to " + self.configs["regions"].loc[key, "region_name"]
+                        "Export to " + self.configs["regions"].loc[regions, "region_name"]
                     )
-                    colors.append(self.configs["regions"].loc[key, "region_color"])
-            for category, df in self.data["use_by_tech"][region].items():
-
+                    colors.append(self.configs["regions"].loc[regions, "region_color"])
+            
+            for category, df in self.data.technology_use[region].items():
+                if category in ["Transmission", "Storage"]:
+                    continue
+                
+                columns = self.mapping[region]["Technologies"].loc[self.mapping[region]["Technologies"]["Tech_category"]==category]["Technology"].values
+                df = pd.DataFrame(df.value, indexer_time, columns)
+                
                 if category == "Conversion":
-                    for tt, values in (
-                        df.groupby(level=0, sort=False)
-                        .sum()
-                        .loc[years, :]
-                        .sum()
-                        .iteritems()
-                    ):
-
+                    df = df.groupby(level=0, sort=False).sum().loc[years, :].sum()
+                    for tt, values in df.items():
                         if tt not in carrier_tech:
                             continue
                         labels.append(self.configs["techs"].loc[tt, "tech_name"])
@@ -953,7 +1078,7 @@ class Plotter:
                         consumption.loc[tt] = values
                 elif category == "Conversion_plus":
 
-                    for tt, values in df.loc[years, :].iteritems():
+                    for tt, values in df.loc[years, :].items():
 
                         if tt not in carrier_tech:
                             continue
@@ -961,15 +1086,16 @@ class Plotter:
                         colors.append(self.configs["techs"].loc[tt, "tech_color"])
 
                         activity = values
-                        ratio = self.data["carrier_ratio_in"][region].loc[
+                        ratio = self.data.carrier_ratio_in[region].loc[
                             (years, slice(None)), (tt, slice(None))
                         ]
-
+           
                         res = 0
-                        for cols, ratios in ratio.iteritems():
+                        for cols, ratios in ratio.items():
                             if cols[1] in fuels:
                                 res += (activity * ratios).sum()
                         consumption.loc[tt] = res
+          
             fig.add_trace(
                 go.Pie(
                     values=consumption.values,
@@ -985,16 +1111,19 @@ class Plotter:
             counter.append(
                 (self.configs["regions"].loc[region, "region_name"], len(fig.data))
             )
+
         if not aggregate:
             fig = set_steps(fig, counter, mode)
         fig.update_annotations(yshift=20, xshift=-200)
         layout = {}
         _plotter(fig=fig, layout=layout, path=path)
+        # fig.show()
 
     def plot_emissions(
         self,
         path,
         tech_group,
+        emission_type,
         regions="all",
         kind="bar",
         mode="updatemenus",
@@ -1012,17 +1141,23 @@ class Plotter:
         regions : list[str]
             Which regions to plot
         kind : str, optional
-            Type of the plot can be area or bar. The default is "area".
+            Type of the plot can be area or bar. The default is "bar".
         mode : str, optional
             defined the mode when multiple regions are plotted. Acceptable values are "updatemenus" and "sliders". The default is "updatemenus".
         aggregate : boolean, optional
             If True will aggregated the regions into one singel region. The default is False.
         """
-        techs = self.configs["techs"]
-        techs = techs[techs["tech_group"].isin(str2ls(tech_group))].index
-        unit = self.configs["emissions"].loc[self.emissions[0], "emission_unit"]
-        emission_name = self.configs["emissions"].loc[self.emissions[0], "emission_name"]
         
+        indexer_time = pd.MultiIndex.from_product(
+            [self.years, self.time_steps],
+            names=["Years", "Timesteps"],
+        )
+        
+        techs = self.configs["techs"]
+        techs = list(techs[techs["tech_group"].isin(str2ls(tech_group))].index)
+        emission_name = self.configs["emissions"]
+        emission_name = list(emission_name[emission_name["emission_name"].isin(str2ls(emission_type))].index)
+        unit = list(self.configs["emissions"].loc[emission_name, "emission_unit"])
 
         if regions == "all":
             regions = self.regions
@@ -1031,48 +1166,57 @@ class Plotter:
             raise ValueError(f"No tech found for category {tech_group}.")
         fig = go.Figure()
         counter = []
-
+        
         if aggregate:
             legends = set()
-        for step_index, region in enumerate(regions):
+        for step_index, types in enumerate(emission_name):
             if not aggregate:
                 legends = set()
-            for df in self.data["emissions"][region].values():
-                for t, values in df.iteritems():
-                    if t not in techs:
-                        continue
-                    name = self.configs["techs"].loc[t, "tech_name"]
-                    color = self.configs["techs"].loc[t, "tech_color"]
-
-                    fig.add_trace(
-                        plot(
-                            kind=kind,
-                            name=name,
-                            x=values.index,
-                            y=values.values,
-                            marker_color=color,
-                            visible=visible(step_index, aggregate),
-                            showlegend=False if t in legends else True,
+            for step_index_reg, region in enumerate(regions):
+                for category, df in self.data.emission_by_type[types][region].items():
+                    columns = self.mapping[region]["Technologies"].loc[self.mapping[region]["Technologies"]["Tech_category"]==category]["Technology"].values
+                    to_plot = pd.DataFrame(df.value, self.years, columns)
+                    for t, values in to_plot.items():
+                        if t not in techs:
+                            continue
+                        name = self.configs["techs"].loc[t, "tech_name"]
+                        color = self.configs["techs"].loc[t, "tech_color"]
+                        fig.add_trace(
+                            plot(
+                                kind=kind,
+                                name=name,
+                                x=values.index,
+                                y=to_plot[t],
+                                marker_color=color,
+                                visible=visible(step_index, aggregate),
+                                showlegend=True,
+                            )
                         )
-                    )
-                    legends.add(t)
-            counter.append(
-                (self.configs["regions"].loc[region, "region_name"], len(fig.data))
-            )
-        layout = {
-            "title": emission_name,
-            "xaxis": dict(tickmode="array", tickvals=values.index, dtick=1),
-            "yaxis_title": unit,
-        }
+                        
+                        legends.add(t)
 
-        if not aggregate:
-            fig = set_steps(fig, counter, mode)
-        _plotter(fig=fig, layout=layout, path=path)
+                counter.append(
+                    (self.configs["regions"].loc[region, "region_name"], len(fig.data))
+                )
+                
+            layout = {
+                "title": types + " emission",
+                "xaxis": dict(tickmode="array", tickvals=values.index, dtick=1),
+                "yaxis_title": unit[step_index],
+            }
+    
+            if not aggregate:
+                fig = set_steps(fig, counter, mode)
+            if kind == "bar":
+                layout["barmode"] = "relative"
+            _plotter(fig=fig, layout=layout, path=path)
+            # fig.show()
 
     def plot_hourly_prod_by_tech(
         self,
         path,
         tech_group,
+        fuel_group,
         year,
         regions="all",
         kind="area",
@@ -1112,6 +1256,13 @@ class Plotter:
             If True will aggregated the regions into one singel region. The default is False.
 
         """
+        
+        multiplier = len(self.time_steps)/8760
+        
+        indexer_time = pd.MultiIndex.from_product(
+            [self.years, self.time_steps],
+            names=["Years", "Timesteps"],
+        )
 
         if not self._hourly:
             raise Exception("Is only applicapable with hourly resolution")
@@ -1137,47 +1288,118 @@ class Plotter:
         for step_index, region in enumerate(regions):
             if not aggregate:
                 legends = set()
-
-            # add if there are some storages consumption
+            
+            if self.settings.multi_node:
+                to_plots_trade = []   
+                for regions in self.configs["regions"].index:
+                    if(regions == region):
+                        continue
+                    
+                    fuel = self.configs["fuels"]
+                    fuel = fuel[fuel["fuel_group"].isin(str2ls(fuel_group))].index
+                    
+                    columns = self.glob_mapping["fuels"]["Carr_name"].index
+                    imports = self.data.line_import[region][regions]
+                    imports = pd.DataFrame(imports.value, index = indexer_time, columns = columns)
+    
+                    imports = pd.DataFrame(imports[fuel].values, 
+                                           index = indexer_time, 
+                                           columns = ["Import to " + region + " from " + regions]*len(fuel))
+    
+                    to_plots_trade.append(
+                        imports.loc[year]
+                    )
+                      
+                for regions in self.configs["regions"].index:
+                    if(regions == region):
+                        continue
+                    
+                    fuel = self.configs["fuels"]
+                    fuel = fuel[fuel["fuel_group"].isin(str2ls(fuel_group))].index
+                    
+                    columns = self.glob_mapping["fuels"]["Carr_name"].index
+                    exports = self.data.line_export[region][regions]
+                    exports = pd.DataFrame(exports.value, index = indexer_time, columns = columns)
+    
+                    exports = pd.DataFrame(exports[fuel].values,
+                                           index = indexer_time, 
+                                           columns = ["Export from " + region + " to " + regions]*len(fuel))
+    
+                    to_plots_trade.append(
+                        -exports.loc[year]
+                    )
+                    
+            to_plot_unmets = []
+            fuel = self.configs["fuels"]
+            fuel = fuel[fuel["fuel_group"].isin(str2ls(fuel_group))].index
+            
+            for carr in fuel:
+                if carr in self.glob_mapping["fuels"].loc[self.glob_mapping["fuels"]["Carr_type"]=="Demand"].index:
+                    
+                    unmet_demand = self.data.unmetdemandbycarrier[region][carr]
+                    unmet_demand = pd.DataFrame(unmet_demand.value, index = indexer_time, columns = [carr])
+        
+                    unmet_demand = pd.DataFrame(unmet_demand[carr].values, 
+                                           index = indexer_time, 
+                                           columns = ["Unmet Demand " +str(carr)])
+        
+                    to_plot_unmets.append(
+                        unmet_demand.loc[year]
+                    )
+            
             to_plots = []
+            # add if there are some storages consumption
             for tt in tech_type.unique():
 
-                if tt not in self.data["production_by_tech"][region]:
+                if tt not in self.data.technology_prod[region]:
                     continue
+                
+                techprod = self.data.technology_prod[region][tt]                
+                columns = self.mapping[region]["Technologies"].loc[self.mapping[region]["Technologies"]["Tech_category"]==tt]["Technology"].values
 
+                techprod = pd.DataFrame(techprod.value, indexer_time, columns)   
                 to_plots.append(
-                    self.data["production_by_tech"][region][tt].loc[year].copy()
+                    techprod.loc[year]
                 )
 
                 if tt == "Storage":
+                    
+                    storage = self.data.technology_use[region][tt]                
+                    columns = self.mapping[region]["Technologies"].loc[self.mapping[region]["Technologies"]["Tech_category"]==tt]["Technology"].values
+                    
+                    indexer_time = pd.MultiIndex.from_product(
+                        [self.years, self.time_steps],
+                        names=["Years", "Timesteps"],
+                    )
+     
+                    storage = pd.DataFrame(storage.value, indexer_time, columns)
                     to_plots.append(
-                        -self.data["use_by_tech"][region][tt].loc[year].copy()
+                        -storage.loc[year]
                     )
 
             for to_plot in to_plots:
-
+                
+                _year_ = self.glob_mapping["years"].loc[year]["Year_name"].to_list()
                 # To avoid leap years,
                 time_index = pd.date_range(
-                    start="2011-01-01", periods=len(to_plot), freq="1h"
+                    start= str(_year_[0])+"-01-01 00:00:00", periods=len(to_plot), freq="1h"
                 )
-
                 to_plot.index = time_index
 
-                try:
-                    to_plot = to_plot.loc[f"2011 {start}":f"2011 {end}"]
-                except:
-                    raise ValueError("incorrect start or end.")
-
-                try:
-                    yy = int(year) - 2011
-                    to_plot.index = to_plot.index + pd.offsets.DateOffset(years=yy)
-                except:
-                    pass
+                to_plot = select_period(to_plot, _year_[0], start, end)
+                # print(to_plot)
+                    
+                # try:
+                #     yy = int(year) - 2021
+                #     to_plot.index = to_plot.index + pd.offsets.DateOffset(years=yy)
+                # except:
+                #     pass
 
                 to_plot = to_plot.resample(freq)
                 to_plot = eval(f"to_plot.{function}()")
+                
 
-                for t, values in to_plot.iteritems():
+                for t, values in to_plot.items():
                     if t not in techs:
                         continue
                     name = self.configs["techs"].loc[t, "tech_name"]
@@ -1188,7 +1410,7 @@ class Plotter:
                             kind=kind,
                             name=name,
                             x=values.index,
-                            y=values.values,
+                            y=values.values*multiplier,
                             marker_color=color,
                             visible=visible(step_index, aggregate),
                             showlegend=False if t in legends else True,
@@ -1196,16 +1418,102 @@ class Plotter:
                     )
 
                     legends.add(t)
+                    
+            if not aggregate:
+                if self.settings.multi_node:                
+                    for to_plot_trade in to_plots_trade:
+        
+                        _year_ = self.glob_mapping["years"].loc[year]["Year_name"].to_list()
+                        # To avoid leap years,
+                        time_index = pd.date_range(
+                            start= str(_year_[0])+"-01-01 00:00:00", periods=len(to_plot_trade), freq="1h"
+                        )
+        
+                        to_plot_trade.index = time_index
+                        
+                        to_plot_trade = select_period(to_plot_trade, _year_[0], start, end)
+        
+                        # try:
+                        #     yy = int(year) - 2021
+                        #     to_plot_trade.index = to_plot_trade.index + pd.offsets.DateOffset(years=yy)
+                        # except:
+                        #     pass
+        
+                        to_plot_trade = to_plot_trade.resample(freq)
+                        to_plot_trade = eval(f"to_plot_trade.{function}()")
+        
+                        for tt, values in to_plot_trade.items():
+        
+                            name = self.configs["importexport"].loc[tt, "line_name"]
+                            color = self.configs["importexport"].loc[tt, "line_color"]
+        
+                            fig.add_trace(
+                                plot(
+                                    kind=kind,
+                                    name=name,
+                                    x=values.index,
+                                    y=values.values*multiplier,
+                                    marker_color=color,
+                                    visible=visible(step_index, aggregate),
+                                    showlegend=False if tt in legends else True,
+                                )
+                            )
+        
+                            legends.add(tt)
+                            
+            for to_plot_unmet in to_plot_unmets:
+                
+                _year_ = self.glob_mapping["years"].loc[year]["Year_name"].to_list()
+                # To avoid leap years,
+                time_index = pd.date_range(
+                    start= str(_year_[0])+"-01-01 00:00:00", periods=len(to_plot_unmet), freq="1h"
+                )
+                to_plot_unmet.index = time_index
+
+                to_plot_unmet = select_period(to_plot_unmet, _year_[0], start, end)
+                # print(to_plot)
+                    
+                # try:
+                #     yy = int(year) - 2021
+                #     to_plot.index = to_plot.index + pd.offsets.DateOffset(years=yy)
+                # except:
+                #     pass
+
+                to_plot_unmet = to_plot_unmet.resample(freq)
+                to_plot_unmet = eval(f"to_plot_unmet.{function}()")
+            
+                for tt, values in to_plot_unmet.items():
+                    
+                    fig.add_trace(
+                        plot(
+                            kind=kind,
+                            name="Unmet Demand",
+                            x=values.index,
+                            y=values.values*multiplier,
+                            marker_color="#0c0c0d",
+                            visible=visible(step_index, aggregate),
+                            showlegend=False if tt in legends else True,
+                        )
+                    )
+
+                    legends.add("Unmet Demand")
+                    
+                
             counter.append(
                 (self.configs["regions"].loc[region, "region_name"], len(fig.data))
             )
+        
         layout = {
             "title": "Hourly production by technologies",
             "yaxis": {"title": unit},
+            "xaxis": dict(tickmode="array", tickvals=values.index, dtick=1),
         }
         if not aggregate:
             fig = set_steps(fig, counter, mode)
+        if kind == "bar":
+            layout["barmode"] = "relative"
         _plotter(fig=fig, layout=layout, path=path)
+        # fig.show()
 
     def plot_regional_costs(
         self,
@@ -1218,7 +1526,7 @@ class Plotter:
         exclude_cost_items=[],
     ):
         """
-        
+
 
         Parameters
         ----------
@@ -1239,13 +1547,22 @@ class Plotter:
         """
 
         cost_items = {
-            "fix_cost": {"name": "Fix Cost", "color": "red"},
-            "variable_cost": {"name": "Variable Cost", "color": "blue"},
-            "investment_cost": {"name": "Investment Cost", "color": "green"},
+            "cost_fix": {"name": "Fix Cost", "color": "red"},
+            "cost_variable": {"name": "Variable Cost", "color": "blue"},
+            "cost_inv": {"name": "Investment Cost", "color": "green"},
             "decommissioning_cost": {"name": "Decommissioning Cost", "color": "yellow"},
-            "fix_tax_cost": {"name": "Fix Tax Cost", "color": "brown"},
-            "fix_subsidies": {"name": "Fix subsidies", "color": "khaki"},
+            "cost_fix_tax": {"name": "Fix Tax Cost", "color": "brown"},
+            "cost_fix_sub": {"name": "Fix subsidies", "color": "khaki"},
+            "cost_inv_tax": {"name":"Investment Tax Cost", "color":"orange"},
+            "cost_inv_sub": {"name": "Investment subsidies", "color":"grey"},
+            "emission_cost_by_region": {"name": "Emission tax", "color":"black"},            
         }
+        
+        # cost_items_line = {
+        #     "cost_inv_line":{"name":"Investment Cost Lines", "color":"purple"},
+        #     "cost_variable_line":{"name":"Variable Cost Lines","color":"pink"},
+        # }
+            
 
         techs = self.configs["techs"]
         exclude_techs = techs[
@@ -1254,6 +1571,9 @@ class Plotter:
 
         if regions == "all":
             regions = self.regions
+            
+        emission_name = self.configs["emissions"]
+        emission_name = list(emission_name.index)
 
         fig = go.Figure()
         counter = []
@@ -1263,18 +1583,44 @@ class Plotter:
         for step_index, region in enumerate(regions):
             if not aggregate:
                 legends = set()
-
+                
+            data=self.data._asdict()
+            
             for cost_item, info in cost_items.items():
-                if (cost_item not in self.data) or (cost_item in exclude_cost_items):
-                    continue
+                if (cost_item not in data.keys()) or (cost_item in exclude_cost_items):
+                    continue                    
+                
+                tech_type_ = self.mapping[region]["Technologies"]["Tech_category"].to_list()
 
-                to_plot = pd.concat(list(self.data[cost_item][region].values()), axis=1)
-                if cost_item in ["fix_subsidies"]:
+                tech_type = []
+                for elem in tech_type_:
+                    if elem not in tech_type:
+                        tech_type.append(elem)
+                        
+                to_plot = pd.DataFrame()
+                
+                if cost_item in ["emission_cost_by_region"]:
+                    for type_emissions in emission_name:
+                        for tt in tech_type:
+                            if tt == "Demand" or tt =="Transmission" or tt == "Storage":
+                                continue
+                            columns = self.mapping[region]["Technologies"].loc[self.mapping[region]["Technologies"]["Tech_category"]==tt]["Technology"].to_list()
+                            df = pd.DataFrame(data[cost_item][region][type_emissions][tt].value,index = self.years, columns = columns)
+                            to_plot = pd.concat([to_plot,df], axis=1)
+                else:            
+                    for tt in tech_type:
+                        if tt == "Demand":
+                            continue
+                        columns = self.mapping[region]["Technologies"].loc[self.mapping[region]["Technologies"]["Tech_category"]==tt]["Technology"].to_list()
+                        df = pd.DataFrame(data[cost_item][region][tt].value,index = self.years, columns = columns)
+                        to_plot = pd.concat([to_plot,df], axis=1)
+                    
+                if cost_item in ["cost_fix_sub", "cost_inv_sub"]:
                     to_plot = -to_plot
 
                 if stacked_by == "techs":
 
-                    for t, values in to_plot.iteritems():
+                    for t, values in to_plot.items():
                         if t in exclude_techs:
                             continue
 
@@ -1297,7 +1643,7 @@ class Plotter:
                         legends.add(t)
 
                 elif stacked_by == "items":
-                    for t, values in to_plot.iteritems():
+                    for t, values in to_plot.items():
                         if t in exclude_techs:
                             continue
                         name = info["name"]
@@ -1327,7 +1673,10 @@ class Plotter:
                 (self.configs["regions"].loc[region, "region_name"], len(fig.data))
             )
 
-        layout = {"barmode": "relative"}
+        layout = {
+            "title": "Regional costs",
+            "barmode": "relative"}
         if not aggregate:
             fig = set_steps(fig, counter, mode)
         _plotter(fig=fig, layout=layout, path=path)
+        # fig.show()
