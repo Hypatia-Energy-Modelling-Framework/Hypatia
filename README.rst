@@ -13,6 +13,17 @@
 Hypatia
 =======
 
+.. important::
+
+   **This repository is archived.** On 1 December 2026 the SESAM line of
+   Hypatia was merged, with its full history, into the shared repository
+   `Hypatia-Energy-Modelling-Framework/Hypatia
+   <https://github.com/Hypatia-Energy-Modelling-Framework/Hypatia>`_, where
+   development continues; version 0.3 is the first release to include it.
+   Please open issues and pull requests there. This repository stays
+   readable, and its tags remain available (``jrp-nucleare-v1`` is also in
+   the shared repository).
+
 Hypatia is an open-source energy system model written in Python. It finds the
 cheapest way to meet the energy demand of one or more regions, either for a
 single year with the installed capacity given (*Operation* mode) or over many
