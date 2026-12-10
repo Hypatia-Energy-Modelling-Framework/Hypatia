@@ -29,18 +29,27 @@ It was designed as a model that would
 Hypatia draws on OSeMOSYS [Howells2011]_, Calliope
 [Pfenninger-Pickering2018]_ and TIMES [Loulou2005]_.
 
-The SESAM line
---------------
+Two lines of development
+------------------------
 
-From 2023 to 2026 the development at SESAM, where Hypatia is used for research
-on national energy scenarios and for teaching, continued in a separate
+From 2023 Hypatia has been developed in two places.
+
+At VITO-EnergyVille, Negar Namazifard and Mohammad Amin Tahavori continue to
+maintain, develop and extend the framework in this repository, driven by the
+needs of their research projects. Their work released as version 0.2
+includes, among other things, investment in transmission lines as discrete units (MILP), a
+snapshot mode, model years that each stand for several years, the initial
+state of charge of storage, downsampling of time series and sensitivity
+analysis with SALib. It is released as version 0.2.
+
+At SESAM, where Hypatia is used for research on national energy scenarios and
+for teaching, the development continued from 2023 to 2026 in a separate
 repository, `SESAM-Polimi/Hypatia-polimi
-<https://github.com/SESAM-Polimi/Hypatia-polimi>`_. At the end of 2026 that line
-was merged into the main branch of the shared repository, with its full
-history, and became the base of version 0.3; the SESAM repository was then
-archived. The code was restructured in
-2022 by Amedeo Felice Alberio, Gianluca Pellecchia and Matteo Rocco.
-Contributors to this branch include:
+<https://github.com/SESAM-Polimi/Hypatia-polimi>`_. In December 2026 that line
+was merged into the main branch of this repository, with its full history,
+and became the base of version 0.3; the SESAM repository was then archived.
+The code of this line was restructured in 2022 by Amedeo Felice Alberio,
+Gianluca Pellecchia and Matteo Rocco. Contributors to it include:
 
 * Khaled Gad: code development and maintenance;
 * Gianluca Pellecchia: code development;
@@ -50,6 +59,10 @@ Contributors to this branch include:
 * Luigi Malco Rossi: modular unit commitment;
 * Nicolò Stevanato: code maintenance, tests and documentation;
 * Emanuela Colombo: scientific coordination.
+
+From version 0.3 both groups develop Hypatia in this repository and share
+its maintenance. The features of version 0.2 come into the main line one
+pull request at a time, and each release keeps its own documentation.
 
 The full list of contributions is in the history of the repository and in
 the :ref:`changelog`.

@@ -13,7 +13,7 @@ runs (``run_MinEm``, ``run_MO``); CO2 capture and negative emission factors; uni
 integer units, ramp limits, minimum output, the operating range of CHP plants and electrolysers;
 storage cycles of a length set by the user, with depth of discharge; caps on groups of technologies,
 land use and a minimum renewable share; unmet demand at a penalty. Version 0.2.0 is the
-``development_MILP`` line, released from its own branch: its features come into ``main`` one pull
+``development_MILP`` line developed at VITO-EnergyVille, released from its own branch: its features come into ``main`` one pull
 request at a time. The changes below were made in 2026, before this release.
 
 * **Repository**: the SESAM line, developed in ``SESAM-Polimi/Hypatia-polimi`` since 2023, is

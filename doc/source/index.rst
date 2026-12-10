@@ -10,10 +10,13 @@ energy carrier together, the technologies that produce, convert, transport
 and store them, and the lines that connect regions. The model is written with
 `CVXPY <https://www.cvxpy.org>`_ and its inputs are Excel files.
 
-The SESAM group of the Department of Energy of Politecnico di Milano develops
-Hypatia and uses it for research on national energy scenarios and for
-teaching. It was created at Politecnico di Milano by Negar Namazifard and
-Mohammad Amin Tahavori (see :ref:`history`).
+Hypatia was created at Politecnico di Milano by Negar Namazifard and Mohammad
+Amin Tahavori. Two research groups develop it today: VITO-EnergyVille in
+Belgium and the SESAM group of the Department of Energy of Politecnico di
+Milano, which also uses it for teaching (see :ref:`history`).
+
+This documentation describes version 0.3 and later. Version 0.2 has its own
+documentation, which you can choose from the version menu of this site.
 
 .. list-table::
    :widths: 30 70

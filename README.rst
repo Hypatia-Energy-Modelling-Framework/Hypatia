@@ -22,9 +22,9 @@ produce, convert, transport and store them, and the lines between regions,
 with any time resolution from one step per year to hourly. Inputs are Excel
 files and the optimisation model is written with `CVXPY <https://www.cvxpy.org>`_.
 
-This repository is the version of Hypatia developed and used by the SESAM
-group of the Department of Energy of Politecnico di Milano, for research on
-national energy scenarios and for teaching.
+Hypatia is developed by two research groups, VITO-EnergyVille in Belgium and
+the SESAM group of the Department of Energy of Politecnico di Milano, for
+research on energy scenarios; SESAM also uses it for teaching.
 
 What it does
 ------------
@@ -117,10 +117,13 @@ Credits
 
 Hypatia was created at Politecnico di Milano by Negar Namazifard and Mohammad
 Amin Tahavori, under the scientific coordination of Emanuela Colombo, with
-the contribution of EnergyVille (KU Leuven, VITO, imec and UHasselt). From
-version 0.3 the repository also carries the line developed at SESAM in
+the contribution of EnergyVille (KU Leuven, VITO, imec and UHasselt).
+Development continues at VITO-EnergyVille and at SESAM. Version 0.2 carries
+the work done at VITO-EnergyVille up to 2026; from version 0.3 the repository
+also carries the line developed at SESAM in
 `SESAM-Polimi/Hypatia-polimi <https://github.com/SESAM-Polimi/Hypatia-polimi>`_
-(now archived). The documentation lists the contributors.
+(now archived), and the features of version 0.2 are brought into it one pull
+request at a time. The documentation lists the contributors.
 
 Licence
 -------

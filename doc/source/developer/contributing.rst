@@ -9,6 +9,11 @@ Hypatia is developed on GitHub, at
 Bug reports, questions and contributions are welcome there as issues and
 pull requests.
 
+Two research groups develop Hypatia and maintain the repository together:
+VITO-EnergyVille and the SESAM group of Politecnico di Milano. New features
+usually come from the needs of their research projects; each change goes
+through a pull request reviewed by a maintainer.
+
 Reporting a problem
 -------------------
 
