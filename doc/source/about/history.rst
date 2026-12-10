@@ -6,9 +6,10 @@ History and credits
 Hypatia was created in the `SESAM group <http://sesam.polimi.it/>`_ of the
 Department of Energy of Politecnico di Milano by Negar Namazifard and
 Mohammad Amin Tahavori, under the scientific coordination of Emanuela
-Colombo, with the contribution of `EnergyVille <https://www.energyville.be/>`_
-(KU Leuven, VITO, imec and UHasselt), where Pieter Vingerhoets and Erik
-Delarue co-coordinated the work. The repository is
+Colombo. `EnergyVille <https://www.energyville.be/>`_ (KU Leuven, VITO, imec
+and UHasselt) later joined its development, with Pieter Vingerhoets and Erik
+Delarue as co-coordinators there, and the framework is still developed at
+VITO-EnergyVille today (see below). The repository is
 `Hypatia-Energy-Modelling-Framework/Hypatia <https://github.com/Hypatia-Energy-Modelling-Framework/Hypatia>`_.
 
 It was designed as a model that would
@@ -37,10 +38,10 @@ From 2023 Hypatia has been developed in two places.
 At VITO-EnergyVille, Negar Namazifard and Mohammad Amin Tahavori continue to
 maintain, develop and extend the framework in this repository, driven by the
 needs of their research projects. Their work released as version 0.2
-includes, among other things, investment in transmission lines as discrete units (MILP), a
-snapshot mode, model years that each stand for several years, the initial
-state of charge of storage, downsampling of time series and sensitivity
-analysis with SALib. It is released as version 0.2.
+includes, among other things, investment in transmission lines as discrete
+units (MILP), a snapshot mode, model years that each stand for several years,
+the initial state of charge of storage, downsampling of time series and
+sensitivity analysis with SALib.
 
 At SESAM, where Hypatia is used for research on national energy scenarios and
 for teaching, the development continued from 2023 to 2026 in a separate
