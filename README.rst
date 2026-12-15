@@ -53,8 +53,8 @@ Hypatia needs Python 3.10 or later and is tested with Python 3.11.
 
    conda create -n hypatia python=3.11
    conda activate hypatia
-   git clone https://github.com/SESAM-Polimi/Hypatia-polimi.git
-   cd Hypatia-polimi
+   git clone https://github.com/Hypatia-Energy-Modelling-Framework/Hypatia
+   cd Hypatia
    pip install -e .
 
 This installs CVXPY with HiGHS, an open-source solver for linear and
