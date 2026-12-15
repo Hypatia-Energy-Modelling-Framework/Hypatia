@@ -1,21 +1,24 @@
 # .readthedocs.yaml
 # Read the Docs configuration file
-# See https://docs.readthedocs.io/en/stable/config-file/v2.html for details
 
-# Required
 version: 2
 
-# Build operating system and Python version
 build:
   os: ubuntu-22.04
   tools:
     python: "3.8"
 
-# Build documentation using Sphinx
+  jobs:
+    post_install:
+      - python -m pip show hypatia-py
+      - python -c "import hypatia; print(hypatia.__file__)"
+      - python -c "from hypatia import Model, Sensitivity, Plotter"
+
 sphinx:
   configuration: doc/source/conf.py
 
-# Install dependencies required to build the documentation
 python:
   install:
     - requirements: doc/docs-requirements.txt
+    - method: pip
+      path: .
