@@ -1882,4 +1882,4 @@ class BuildModel:
         elif self.sets.mode == "Operation":
 
             self.global_objective = self.totalcost_allregions + self.totalcost_lines
->>>>>>> Stashed changes
+
