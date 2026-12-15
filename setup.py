@@ -24,6 +24,8 @@ setup(
         "openpyxl==3.1.5",
         "IPython==8.12.3",
         "cvxopt==1.3.2",
+        "cvxpy==1.1.18",
+        "SALib==1.4.8",
     ],
     classifiers=[
         "Programming Language :: Python :: 3.7",
