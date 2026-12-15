@@ -13,6 +13,18 @@
 .. image:: https://zenodo.org/badge/434963275.svg
    :target: https://zenodo.org/badge/latestdoi/434963275
 
+.. note::
+
+    This is a legacy branch of Hypatia, incorporating Mixed-Integer
+    Linear Programming (MILP) functionalities. It is preserved to
+    support research reproducibility and provide access to the
+    modelling framework used in the following scientific publications:
+
+    * `International Journal of Hydrogen Energy (2024)
+      <https://www.sciencedirect.com/science/article/abs/pii/S0360319924007675>`_.
+    * `Energy Conversion and Management (2026)
+      <https://www.sciencedirect.com/science/article/abs/pii/S0196890426003833>`_.
+
 ********
 Hypatia
 ********
