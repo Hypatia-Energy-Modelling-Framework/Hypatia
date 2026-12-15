@@ -2,10 +2,7 @@
 .. image:: https://readthedocs.org/projects/hypatia-py/badge/?version=latest
     :target: https://hypatia-py.readthedocs.io/en/latest/?badge=latest
     :alt: Documentation Status
-    
-.. image:: https://img.shields.io/pypi/v/hypatia-py
-    :target: https://pypi.org/project/hypatia-py/
-   
+
 .. image:: https://badges.gitter.im/Hypatia-py/community.svg
     :target: https://gitter.im/Hypatia-py/community?utm_source=share-link&utm_medium=link&utm_campaign=share-link
     :alt: Documentation Status
@@ -13,17 +10,50 @@
 .. image:: https://zenodo.org/badge/434963275.svg
    :target: https://zenodo.org/badge/latestdoi/434963275
 
-.. note::
+.. image:: https://img.shields.io/badge/LEGACY_BRANCH-Hypatia_v0.2-orange
+    :alt: Legacy branch
 
-    This is a legacy branch of Hypatia, incorporating Mixed-Integer
-    Linear Programming (MILP) functionalities. It is preserved to
-    support research reproducibility and provide access to the
-    modelling framework used in the following scientific publications:
+.. list-table::
+    :widths: 100
 
-    * `International Journal of Hydrogen Energy (2024)
-      <https://www.sciencedirect.com/science/article/abs/pii/S0360319924007675>`_.
-    * `Energy Conversion and Management (2026)
-      <https://www.sciencedirect.com/science/article/abs/pii/S0196890426003833>`_.
+    * - **Legacy branch — Hypatia v0.2**
+
+        This is a legacy branch of Hypatia, incorporating Mixed-Integer
+        Linear Programming (MILP) capabilities, global sensitivity analysis
+        modules, advanced storage operation modelling, temporal downsampling,
+        and support for both multi-year investment planning and snapshot
+        modelling.
+
+        This branch is preserved to support research reproducibility and
+        provide access to the modelling framework used in the following
+        scientific publications:
+
+        * `International Journal of Hydrogen Energy (2024)
+          <https://www.sciencedirect.com/science/article/abs/pii/S0360319924007675>`_.
+        * `Energy Conversion and Management (2026)
+          <https://www.sciencedirect.com/science/article/abs/pii/S0196890426003833>`_.
+
+        **Installation note**
+
+        To use the functionalities available in Hypatia v0.2, the
+        package must be installed locally from the GitHub repository
+        rather than from PyPI.
+
+        Follow the instructions below to install Hypatia v0.2:
+
+        1. Create a Conda environment with the required Python version
+           (3.8.20) and activate it:
+
+           .. code-block:: bash
+
+               conda create -n hypatia_v02 python=3.8.20 pip
+               conda activate hypatia_v02
+
+        2. Install Hypatia v0.2 directly from GitHub:
+
+           .. code-block:: bash
+
+               pip install git+https://github.com/Hypatia-Energy-Modelling-Framework/Hypatia.git@v0.2
 
 ********
 Hypatia
