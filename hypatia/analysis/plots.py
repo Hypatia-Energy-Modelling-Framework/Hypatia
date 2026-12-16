@@ -6,6 +6,7 @@ result visualization of hypatia model
 
 from copy import deepcopy
 import re
+import warnings
 import pandas as pd
 import numpy as np
 from plotly import graph_objs as go
@@ -61,12 +62,25 @@ def run_from_jupyter():
 
 
 def _plotter(fig, layout, path):
+    """Write the figure to ``path`` and, in Jupyter, also show it inline.
 
+    The HTML file is the result of every plot method, so it is written first.
+    Showing the figure in a notebook is a convenience: plotly needs the
+    ``nbformat`` package for it, and if that fails the file is still there.
+    """
     fig.update_layout(layout)
-    if run_from_jupyter():
-        pltly.init_notebook_mode(connected=False)
-        pltly.iplot({"data": fig.data, "layout": fig.layout})
     fig.write_html(path)
+    if run_from_jupyter():
+        try:
+            pltly.init_notebook_mode(connected=False)
+            pltly.iplot({"data": fig.data, "layout": fig.layout})
+        except ValueError as error:
+            warnings.warn(
+                f"The plot was saved to {path} but could not be shown in the "
+                f"notebook ({error}). Install nbformat to see plots inline: "
+                "pip install nbformat",
+                stacklevel=3,
+            )
 
 
 def get_data(panda_data, _format="list"):

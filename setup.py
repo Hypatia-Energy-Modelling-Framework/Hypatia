@@ -22,6 +22,7 @@ setup(
         "numpy >= 1.21.2",
         "xlsxwriter >= 1.3.7",
         "plotly >= 4.12.0",
+        "nbformat >= 4.2.0",  # plotly needs it to show plots inside Jupyter
         "openpyxl >= 3.0.6",
         "IPython >= 7.22.0",
       #  "cvxopt >= 1.2.7",
