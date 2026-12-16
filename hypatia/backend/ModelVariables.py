@@ -1341,13 +1341,13 @@ class ModelVariables():
     
     def _calc_regional_cost_planning(self):
         
-        self.totalcost_allregions = np.zeros((len(self.model_data.settings.years), 1))
+        self.totalcost_allregions = np.zeros(len(self.model_data.settings.years))
         self.inv_allregions = 0
         years = -1 * np.arange(len(self.model_data.settings.years))
 
         for reg in self.model_data.settings.regions:
 
-            totalcost_regional = np.zeros((len(self.model_data.settings.years), 1))
+            totalcost_regional = np.zeros(len(self.model_data.settings.years))
 
             for ctgry in self.model_data.settings.technologies[reg].keys():
 
@@ -1419,7 +1419,7 @@ class ModelVariables():
     def _calc_lines_cost_planning(self):
         
         years = -1 * np.arange(len(self.model_data.settings.years))
-        self.totalcost_lines = np.zeros((len(self.model_data.settings.years), 1))
+        self.totalcost_lines = np.zeros(len(self.model_data.settings.years))
 
         self.inv_lines = 0
         for line in self.model_data.settings.lines_list:
@@ -1490,15 +1490,15 @@ class ModelVariables():
 
     def _calc_regional_emission(self):
 
-        self.totalemission_allregions = np.zeros((len(self.model_data.settings.years), 1))
+        self.totalemission_allregions = np.zeros(len(self.model_data.settings.years))
         
         for reg in self.model_data.settings.regions:
             
-            totalemission_regional = np.zeros((len(self.model_data.settings.years), 1))
+            totalemission_regional = np.zeros(len(self.model_data.settings.years))
             
             for emission_type in get_emission_types(self.model_data.settings.global_settings):
                 
-                totalemission_regional_by_type = np.zeros((len(self.model_data.settings.years), 1))
+                totalemission_regional_by_type = np.zeros(len(self.model_data.settings.years))
                 
                 for ctgry in self.model_data.settings.technologies[reg].keys():
 

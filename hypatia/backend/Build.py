@@ -294,13 +294,13 @@ class BuildModel:
         Calculates the regional objective function in the planning mode
         """
 
-        self.totalcost_allregions = np.zeros((len(self.model_data.settings.years), 1))
+        self.totalcost_allregions = np.zeros(len(self.model_data.settings.years))
         self.inv_allregions = 0
         years = -1 * np.arange(len(self.model_data.settings.years))
 
         for reg in self.model_data.settings.regions:
 
-            totalcost_regional = np.zeros((len(self.model_data.settings.years), 1))
+            totalcost_regional = np.zeros(len(self.model_data.settings.years))
 
             for ctgry in self.model_data.settings.technologies[reg].keys():
 
@@ -342,15 +342,15 @@ class BuildModel:
         """
         Calculates the regional emission objective function in the planning mode
         """
-        self.totalemission_allregions = np.zeros((len(self.model_data.settings.years), 1))
+        self.totalemission_allregions = np.zeros(len(self.model_data.settings.years))
         
         for reg in self.model_data.settings.regions:
             
-            totalemission_regional = np.zeros((len(self.model_data.settings.years), 1))
+            totalemission_regional = np.zeros(len(self.model_data.settings.years))
             
             for emission_type in get_emission_types(self.model_data.settings.global_settings):
                 
-                totalemission_regional_by_type = np.zeros((len(self.model_data.settings.years), 1))
+                totalemission_regional_by_type = np.zeros(len(self.model_data.settings.years))
                 
                 for ctgry in self.model_data.settings.technologies[reg].keys():
                     
@@ -406,7 +406,7 @@ class BuildModel:
         """
 
         years = -1 * np.arange(len(self.model_data.settings.years))
-        self.totalcost_lines = np.zeros((len(self.model_data.settings.years), 1))
+        self.totalcost_lines = np.zeros(len(self.model_data.settings.years))
 
         # Investments enter as annuities (inv_lines, already discounted) and
         # the salvage value is subtracted, as for technologies.

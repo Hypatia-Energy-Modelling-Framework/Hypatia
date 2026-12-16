@@ -24,6 +24,14 @@ release.
 * **Run scripts**: every optional constraint is listed in the settings of ``run_planning.py`` and
   ``run_operation.py``, commented out with a one-line description, so a user sees what can be
   switched on. A test checks that the scripts list exactly the options Hypatia has.
+* **Bug: models built wrongly with CVXPY 1.9.3 or later.** Annual totals (costs, emissions,
+  captured emissions, global capacity) were summed starting from a column of zeros of shape
+  ``(years, 1)``, while the terms added have shape ``(years,)``. Up to CVXPY 1.9.2 the result
+  stayed a vector; from 1.9.3 CVXPY broadcasts like NumPy and the sum became a ``years x years``
+  matrix. Models with captured emissions stopped with ``cannot reshape array`` in
+  ``EmissionConsumedRegional``, and Planning models were built with an objective many times too
+  large. The sums now start from a vector of zeros. With CVXPY 1.9.2 the built models are unchanged
+  (all fingerprint cases identical), and the whole test suite also passes with CVXPY 1.9.4.
 * **Bug: boolean storage skipped the last hour of each year.** In ``BooleanForStorage`` the slice
   ``[y*T : (y+1)*T - 1]`` left out the last time step of every year (the end of a Python slice is
   already excluded), so in that step a storage could charge and discharge at once. Only models with

@@ -15,15 +15,22 @@ class EmissionConsumedRegional(Constraint):
 
             for reg in self.model_data.settings.regions:
                 
-                captured_emission = np.zeros(
-                    (len(self.model_data.settings.years) * len(self.model_data.settings.time_steps), 1)
-                )
-                for key, value in self.variables.captured_emission_by_region[reg][emission_type].items():
+                # Captured emissions and the storage cap are both annual: one
+                # value per model year. Each entry of captured_emission_by_region
+                # has shape (years, technologies), so summing over axis 1 gives
+                # shape (years,). The accumulator must have that same shape:
+                # CVXPY from 1.9.3 broadcasts like NumPy, and a (years * time
+                # steps, 1) start would silently turn the sum into a matrix.
+                n_years = len(self.model_data.settings.years)
+                captured_emission = np.zeros(n_years)
+                for value in self.variables.captured_emission_by_region[reg][emission_type].values():
                     captured_emission = captured_emission + cp.sum(value, axis=1)
-                Stored_cap = self.model_data.regional_parameters[reg]["emission_consumed"][
-                    "{} Stored Cap".format(emission_type)
-                ].values
-                Stored_cap.shape = captured_emission.shape
+                Stored_cap = np.asarray(
+                    self.model_data.regional_parameters[reg]["emission_consumed"][
+                        "{} Stored Cap".format(emission_type)
+                    ].values,
+                    dtype=float,
+                ).reshape(n_years)
                 rules.append(Stored_cap - captured_emission >= 0)
                 
          
