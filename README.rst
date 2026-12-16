@@ -6,10 +6,6 @@
    :target: https://www.apache.org/licenses/LICENSE-2.0
    :alt: Licence: Apache 2.0
 
-.. image:: https://raw.githubusercontent.com/SESAM-Polimi/MARIO/767d2c0e9e42ae0b6acf7c3a1cc379d7bcd367fa/doc/source/_static/images/polimi.svg
-   :width: 200
-   :align: right
-
 Hypatia
 =======
 
@@ -22,9 +18,15 @@ produce, convert, transport and store them, and the lines between regions,
 with any time resolution from one step per year to hourly. Inputs are Excel
 files and the optimisation model is written with `CVXPY <https://www.cvxpy.org>`_.
 
-Hypatia is developed by two research groups, VITO-EnergyVille in Belgium and
-the SESAM group of the Department of Energy of Politecnico di Milano, for
-research on energy scenarios; SESAM also uses it for teaching.
+Hypatia is developed by two research groups: VITO-EnergyVille in Belgium and
+the SESAM group of the Department of Energy of Politecnico di Milano.
+
+This branch carries version 0.3. Version 0.2.1 is kept on the
+`v0.2 branch <https://github.com/Hypatia-Energy-Modelling-Framework/Hypatia/tree/v0.2>`_,
+with features that version 0.3 does not have yet, among them mixed-integer
+(MILP) investment, global sensitivity analysis, snapshot modelling and
+temporal downsampling. Its README explains how to install it. These features
+are being brought into the main branch one at a time.
 
 What it does
 ------------
