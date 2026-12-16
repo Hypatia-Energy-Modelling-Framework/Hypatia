@@ -24,6 +24,12 @@ release.
 * **Run scripts**: every optional constraint is listed in the settings of ``run_planning.py`` and
   ``run_operation.py``, commented out with a one-line description, so a user sees what can be
   switched on. A test checks that the scripts list exactly the options Hypatia has.
+* **Bug: plots in Jupyter without nbformat.** Inside a notebook every plot method also shows
+  the figure inline, which plotly can do only with the ``nbformat`` package. Without it the plot
+  stopped with ``Mime type rendering requires nbformat>=4.2.0`` and, since the HTML file was
+  written after the inline display, no file was saved either. The HTML file is now written first;
+  if the inline display fails, a warning says to install nbformat. ``nbformat`` is now among the
+  dependencies.
 * **Bug: models built wrongly with CVXPY 1.9.3 or later.** Annual totals (costs, emissions,
   captured emissions, global capacity) were summed starting from a column of zeros of shape
   ``(years, 1)``, while the terms added have shape ``(years,)``. Up to CVXPY 1.9.2 the result
