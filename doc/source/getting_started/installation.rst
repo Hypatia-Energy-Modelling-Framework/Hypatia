@@ -18,8 +18,8 @@ installed from its source code, in an environment of its own.
 
    .. code-block:: bash
 
-      git clone https://github.com/SESAM-Polimi/Hypatia-polimi.git
-      cd Hypatia-polimi
+      git clone https://github.com/Hypatia-Energy-Modelling-Framework/Hypatia.git
+      cd Hypatia
 
 3. Install Hypatia and its dependencies (CVXPY, pandas, NumPy, plotly and
    others):

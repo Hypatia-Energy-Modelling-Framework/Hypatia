@@ -3,9 +3,35 @@ Release History
 
 Unreleased
 ----------
+
+0.3.0 (December 2026)
+---------------------
+First release with the SESAM line on ``main``. Developed at SESAM in ``SESAM-Polimi/Hypatia-polimi``
+from the common base of February 2023, this line adds, among other things: constraints organised as
+one class each, with optional constraints switched on by name; least-emission and cost-emission
+runs (``run_MinEm``, ``run_MO``); CO2 capture and negative emission factors; unit commitment with
+integer units, ramp limits, minimum output, the operating range of CHP plants and electrolysers;
+storage cycles of a length set by the user, with depth of discharge; caps on groups of technologies,
+land use and a minimum renewable share; unmet demand at a penalty. Versions 0.2 and 0.2.1 carry
+the line developed at VITO-EnergyVille and are kept on the ``v0.2`` branch; their features come
+into ``main`` one pull request at a time. The changes below were made in 2026, before this
+release.
+
+* **Repository**: the SESAM line, developed in ``SESAM-Polimi/Hypatia-polimi`` since 2023, is
+  merged into ``main`` of ``Hypatia-Energy-Modelling-Framework/Hypatia`` with its full history and
+  becomes the base of version 0.3. Links, badges and install instructions point to the shared
+  repository.
 * **Run scripts**: every optional constraint is listed in the settings of ``run_planning.py`` and
   ``run_operation.py``, commented out with a one-line description, so a user sees what can be
   switched on. A test checks that the scripts list exactly the options Hypatia has.
+* **Bug: models built wrongly with CVXPY 1.9.3 or later.** Annual totals (costs, emissions,
+  captured emissions, global capacity) were summed starting from a column of zeros of shape
+  ``(years, 1)``, while the terms added have shape ``(years,)``. Up to CVXPY 1.9.2 the result
+  stayed a vector; from 1.9.3 CVXPY broadcasts like NumPy and the sum became a ``years x years``
+  matrix. Models with captured emissions stopped with ``cannot reshape array`` in
+  ``EmissionConsumedRegional``, and Planning models were built with an objective many times too
+  large. The sums now start from a vector of zeros. With CVXPY 1.9.2 the built models are unchanged
+  (all fingerprint cases identical), and the whole test suite also passes with CVXPY 1.9.4.
 * **Bug: boolean storage skipped the last hour of each year.** In ``BooleanForStorage`` the slice
   ``[y*T : (y+1)*T - 1]`` left out the last time step of every year (the end of a Python slice is
   already excluded), so in that step a storage could charge and discharge at once. Only models with
@@ -189,6 +215,10 @@ Unreleased
   terms are summed with ``a + b`` instead of ``a += b``, which recent cvxpy rejects.
 * **Bug**: ``print(model)`` failed because ``Model`` had no ``settings`` attribute;
   ``Model.settings`` is now a read-only property.
+
+0.1.2 (28/06/2024)
+------------------
+* **Metadata**: copyright line in ``LICENSE`` and author affiliations in ``.zenodo.json``.
 
 0.1.1 (04/02/2022)
 ------------------

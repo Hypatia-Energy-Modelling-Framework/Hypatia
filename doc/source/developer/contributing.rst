@@ -4,10 +4,15 @@
 Contributing
 ============
 
-Hypatia is developed by the SESAM group at Politecnico di Milano on GitHub,
-at `SESAM-Polimi/Hypatia-polimi <https://github.com/SESAM-Polimi/Hypatia-polimi>`_.
+Hypatia is developed on GitHub, at
+`Hypatia-Energy-Modelling-Framework/Hypatia <https://github.com/Hypatia-Energy-Modelling-Framework/Hypatia>`_.
 Bug reports, questions and contributions are welcome there as issues and
 pull requests.
+
+Two research groups develop Hypatia and maintain the repository together:
+VITO-EnergyVille and the SESAM group of Politecnico di Milano. New features
+usually come from the needs of their research projects; each change goes
+through a pull request reviewed by a maintainer.
 
 Reporting a problem
 -------------------
@@ -29,8 +34,8 @@ Setting up
 
 .. code-block:: bash
 
-   git clone https://github.com/SESAM-Polimi/Hypatia-polimi.git
-   cd Hypatia-polimi
+   git clone https://github.com/Hypatia-Energy-Modelling-Framework/Hypatia.git
+   cd Hypatia
    conda create -n hypatia-dev python=3.11
    conda activate hypatia-dev
    pip install -r ci/requirements.txt     # the exact versions CI uses

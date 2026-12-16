@@ -76,7 +76,7 @@ def _calc_variable_overall(glob_technologies, regions, main_years, technologies,
             "Technology"
         ]
     ):
-        variable_overall[tech] = np.zeros((len(main_years), 1))
+        variable_overall[tech] = np.zeros(len(main_years))
         for reg in regions:
             for key, value in technologies[reg].items():
 
