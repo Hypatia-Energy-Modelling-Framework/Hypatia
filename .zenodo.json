@@ -1,12 +1,50 @@
 {
     "creators": [
         {
-            "affiliation": "VITO, KU Leuven",
+            "affiliation": "VITO-EnergyVille, KU Leuven",
             "name": "Namazifard, Negar"
         },
         {
             "affiliation": "VITO",
             "name": "Tahavori, Mohammad Amin"
+        },
+        {
+            "affiliation": "Politecnico di Milano",
+            "name": "Gad, Khaled"
+        },
+        {
+            "affiliation": "Politecnico di Milano",
+            "name": "Stevanato, Nicolò",
+            "orcid": "0000-0002-3419-0389"
+        },
+        {
+            "affiliation": "Politecnico di Milano",
+            "name": "Malco Rossi, Luigi"
+        },
+        {
+            "affiliation": "Politecnico di Milano",
+            "name": "Zacconi, Tommaso"
+        },
+        {
+            "affiliation": "Politecnico di Milano",
+            "name": "Cruz Torres, Francesco"
+        },
+        {
+            "affiliation": "Politecnico di Milano",
+            "name": "Alberio, Amedeo Felice"
+        },
+        {
+            "affiliation": "Politecnico di Milano",
+            "name": "Pellecchia, Gianluca"
+        },
+        {
+            "affiliation": "Politecnico di Milano",
+            "name": "Colombo, Emanuela",
+            "orcid": "0000-0002-9747-5699"
+        },
+        {
+            "affiliation": "Politecnico di Milano",
+            "name": "Rocco, Matteo Vincenzo"
         }
     ]
 }
