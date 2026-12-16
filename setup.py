@@ -11,7 +11,7 @@ setup(
     url="https://github.com/Hypatia-Energy-Modelling-Framework/Hypatia",
     author="Negar Namazifard",
     author_email="negarnamazifard@gmail.com",
-    version="0.2.0",
+    version="0.2.1",
     packages=find_packages(),
     license="Apache 2.0",
     python_requires="==3.8.20",
