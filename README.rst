@@ -13,7 +13,7 @@
 .. list-table::
     :widths: 100
 
-    * - **Legacy branch — Hypatia v0.2**
+    * - **Legacy branch — Hypatia v0.2.1**
 
         This is a legacy branch of Hypatia, incorporating Mixed-Integer
         Linear Programming (MILP) capabilities, global sensitivity analysis
@@ -30,27 +30,31 @@
         * `Energy Conversion and Management (2026)
           <https://www.sciencedirect.com/science/article/abs/pii/S0196890426003833>`_.
 
+        Version v0.2.1 is a patch release of v0.2, correcting the Zenodo
+        publication metadata without introducing any changes to the
+        modelling functionalities or software dependencies.
+
         **Installation note**
 
-        To use the functionalities available in Hypatia v0.2, the
-        package must be installed locally from the GitHub repository
+        To use the functionalities available in Hypatia v0.2.1, the
+        package must be installed directly from the GitHub repository
         rather than from PyPI.
 
-        Follow the instructions below to install Hypatia v0.2:
+        Follow the instructions below to install Hypatia v0.2.1:
 
         1. Create a Conda environment with the required Python version
            (3.8.20) and activate it:
 
            .. code-block:: bash
 
-               conda create -n hypatia_v02 python=3.8.20 pip
-               conda activate hypatia_v02
+               conda create -n hypatia_v021 python=3.8.20 pip
+               conda activate hypatia_v021
 
-        2. Install Hypatia v0.2 directly from GitHub:
+        2. Install Hypatia v0.2.1 directly from GitHub:
 
            .. code-block:: bash
 
-               pip install git+https://github.com/Hypatia-Energy-Modelling-Framework/Hypatia.git@v0.2
+               pip install git+https://github.com/Hypatia-Energy-Modelling-Framework/Hypatia.git@v0.2.1
 
 ********
 Hypatia
